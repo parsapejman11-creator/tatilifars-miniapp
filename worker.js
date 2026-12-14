@@ -91,6 +91,46 @@ async function checkRateLimit(env, key, maxPerMin = 45) {
   return rec.count <= maxPerMin;
 }
 
+/* شمارنده بازدید کاملاً ناشناس (فقط عدد، بدون ذخیره هیچ اطلاعات کاربری) */
+function getTehranDateKey() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran" }).format(new Date());
+}
+
+async function incrementVisitStats(env) {
+  if (!env.BOT_KV) return;
+  try {
+    const dayKey = `stats:day:${getTehranDateKey()}`;
+    const [totalRaw, dayRaw] = await Promise.all([
+      env.BOT_KV.get("stats:total"),
+      env.BOT_KV.get(dayKey),
+    ]);
+    const nextTotal = (Number(totalRaw) || 0) + 1;
+    const nextDay = (Number(dayRaw) || 0) + 1;
+    await Promise.all([
+      env.BOT_KV.put("stats:total", String(nextTotal)),
+      env.BOT_KV.put(dayKey, String(nextDay), { expirationTtl: 7 * 86400 }),
+    ]);
+  } catch {}
+}
+
+async function getVisitStats(env) {
+  if (!env.BOT_KV) return { total: 0, today: 0, hasKv: false };
+  try {
+    const dayKey = `stats:day:${getTehranDateKey()}`;
+    const [totalRaw, dayRaw] = await Promise.all([
+      env.BOT_KV.get("stats:total"),
+      env.BOT_KV.get(dayKey),
+    ]);
+    return {
+      total: Number(totalRaw) || 0,
+      today: Number(dayRaw) || 0,
+      hasKv: true,
+    };
+  } catch {
+    return { total: 0, today: 0, hasKv: false };
+  }
+}
+
 function securityHeaders(extra = {}) {
   return {
     "X-Content-Type-Options": "nosniff",
@@ -148,7 +188,7 @@ async function fetchLiveMetarMap() {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/3.2" },
+        headers: { "User-Agent": "TatiliFarsWeather/3.3" },
         signal: AbortSignal.timeout(2000),
       }
     );
@@ -481,11 +521,14 @@ body.mode-light #sky-canvas{opacity:0.42}
 .head-actions{display:flex;align-items:center;gap:7px}
 
 .refresh-btn{
-  display:inline-flex;align-items:center;justify-content:center;
-  width:25px;height:25px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  height:26px;padding:0 9px;border-radius:999px;
   background:var(--chip-bg);border:1px solid var(--card-border);
-  color:var(--text);cursor:pointer;font-size:12px;
+  color:var(--text);cursor:pointer;font-family:inherit;font-size:11px;font-weight:700;
+  transition:transform 0.12s,opacity 0.15s;
 }
+.refresh-btn:active{transform:scale(0.92)}
+.refresh-btn:disabled{opacity:0.6;cursor:default}
 .refresh-btn.spinning svg{animation:spin 0.6s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
@@ -640,8 +683,9 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
         </span>
         <div class="head-actions">
           <span id="upd-time">زنده</span>
-          <button class="refresh-btn" id="refresh-btn" title="به‌روزرسانی" aria-label="به‌روزرسانی">
+          <button class="refresh-btn" id="refresh-btn" type="button" title="به‌روزرسانی زنده" aria-label="به‌روزرسانی زنده">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            <span id="ref-lbl">تازه‌سازی</span>
           </button>
         </div>
       </div>
@@ -708,7 +752,6 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
   </div>
 </div>
 
-<!-- بیانیه رسمی حریم خصوصی و امنیت کاربران (بار اول خودکار باز می‌شود) -->
 <div class="modal-bg" id="privacy-modal">
   <div class="modal-box">
     <div class="modal-title"><span class="shield-badge">🔒</span> بیانیه حریم خصوصی و امنیت کاربران</div>
@@ -848,7 +891,6 @@ function animateTemp(target) {
   tempAnimId = requestAnimationFrame(step);
 }
 
-/* --- موتور انیمیشن ۳۰ فریم با همگام‌سازی لحظه‌ای اسکرول (بدون جا ماندن پاشش باران) --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d", { alpha: true });
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
@@ -1093,13 +1135,22 @@ function buildCityBar() {
   });
 }
 
-const refIconSvg = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
+let isRefreshing = false;
 
 async function loadAllData(manual = false) {
+  if (isRefreshing) return;
+  isRefreshing = true;
   const refBtn = document.getElementById("refresh-btn");
-  if (manual && refBtn) refBtn.classList.add("spinning");
+  const refLbl = document.getElementById("ref-lbl");
+  if (manual && refBtn) {
+    refBtn.disabled = true;
+    refBtn.classList.add("spinning");
+    if (refLbl) refLbl.textContent = "در حال دریافت...";
+  }
   try {
-    const res = await fetch("/api/data", {
+    const endpoint = manual ? "/api/data?force=1&t=" + Date.now() : "/api/data?t=" + Date.now();
+    const res = await fetch(endpoint, {
+      cache: "no-store",
       headers: {
         "X-Page-Token": PAGE_TOKEN,
         "X-Tg-Init-Data": window.Telegram?.WebApp?.initData || window.Bale?.WebApp?.initData || "",
@@ -1110,19 +1161,28 @@ async function loadAllData(manual = false) {
     try { localStorage.setItem("tf_cache", JSON.stringify(appData)); } catch {}
     buildCityBar();
     document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
-    renderCity(selectedCityId, false);
+    renderCity(selectedCityId, manual);
     if (manual && refBtn) {
       refBtn.classList.remove("spinning");
-      refBtn.textContent = "✓";
-      setTimeout(() => { refBtn.innerHTML = refIconSvg; }, 900);
+      if (refLbl) refLbl.textContent = "به‌روز شد ✓";
+      setTimeout(() => {
+        if (refLbl) refLbl.textContent = "تازه‌سازی";
+        refBtn.disabled = false;
+      }, 1500);
     }
   } catch {
-    if (refBtn) refBtn.classList.remove("spinning");
+    if (refBtn) {
+      refBtn.classList.remove("spinning");
+      refBtn.disabled = false;
+      if (refLbl) refLbl.textContent = "تلاش مجدد";
+    }
     if (appData) {
       document.getElementById("upd-time").textContent = "آفلاین • آخرین آمار";
     } else {
       document.getElementById("cond-line").textContent = "⚠️ خطا در اتصال";
     }
+  } finally {
+    isRefreshing = false;
   }
 }
 
@@ -1201,9 +1261,28 @@ async function handleBotUpdate(env, update, appUrl) {
   if (!msg || !msg.chat || msg.chat.type !== "private") return;
 
   const uid = String(msg.from?.id || msg.chat.id);
-  if (!(await checkRateLimit(env, `tg:${uid}`, 10))) return;
+  if (!(await checkRateLimit(env, `tg:${uid}`, 12))) return;
 
   const text = (msg.text || "").trim();
+
+  /* دستور مشاهده آمار بازدید ناشناس (مخصوص ادمین) */
+  if (text === "/users" || text === "/stats") {
+    if (cfg.ADMIN_ID && uid !== cfg.ADMIN_ID) return;
+    const st = await getVisitStats(env);
+    const reply = st.hasKv
+      ? `📊 <b>آمار بازدید مینی‌اپ (کاملاً ناشناس)</b>\n\n` +
+        `🔹 بازدید امروز: <b>${st.today.toLocaleString("fa-IR")}</b>\n` +
+        `🔹 کل بازدیدها: <b>${st.total.toLocaleString("fa-IR")}</b>\n\n` +
+        `🔒 بدون ذخیره هیچ‌گونه اطلاعات شخصی یا آیدی کاربران.`
+      : "⚠️ حافظه BOT_KV به ورکر متصل نیست.";
+    await tg(cfg.BOT_TOKEN, "sendMessage", {
+      chat_id: msg.chat.id,
+      text: reply,
+      parse_mode: "HTML",
+    });
+    return;
+  }
+
   if (text.startsWith("/start") || text === "/app" || text === "/hava") {
     await tg(cfg.BOT_TOKEN, "sendMessage", {
       chat_id: msg.chat.id,
@@ -1286,11 +1365,17 @@ export default {
           });
         }
 
-        const data = await getWeatherAndAqiPayload(env);
+        const isForce = url.searchParams.get("force") === "1";
+        let allowForce = false;
+        if (isForce) {
+          allowForce = await checkRateLimit(env, `force:${clientIp}`, 4);
+        }
+
+        const data = await getWeatherAndAqiPayload(env, { forceRefresh: allowForce });
         return new Response(JSON.stringify(data), {
           headers: securityHeaders({
             "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "private, max-age=180",
+            "Cache-Control": isForce ? "no-store, no-cache, must-revalidate" : "private, max-age=120",
           }),
         });
       }
@@ -1298,6 +1383,8 @@ export default {
       const ua = (request.headers.get("User-Agent") || "").toLowerCase();
       const ref = (request.headers.get("Referer") || "").toLowerCase();
       const isBaleClient = ua.includes("bale") || ref.includes("bale.ai") || ref.includes("ble.ir");
+
+      ctx.waitUntil(incrementVisitStats(env));
 
       const [pageToken, initialData] = await Promise.all([
         createPageToken(cfg.WEBHOOK_SECRET),
