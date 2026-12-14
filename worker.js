@@ -97,7 +97,7 @@ function securityHeaders(extra = {}) {
   return {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "Content-Security-Policy":
       "default-src 'self' https://telegram.org https://tapi.bale.ai https://fonts.googleapis.com https://fonts.gstatic.com; " +
       "script-src 'self' 'unsafe-inline' https://telegram.org https://tapi.bale.ai; " +
@@ -150,8 +150,8 @@ async function fetchLiveMetarMap() {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/2.1" },
-        signal: AbortSignal.timeout(2500),
+        headers: { "User-Agent": "TatiliFarsWeather/3.0" },
+        signal: AbortSignal.timeout(2200),
       }
     );
     if (!res.ok) return map;
@@ -180,7 +180,7 @@ async function fetchLiveMetarMap() {
 async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
   if (!forceRefresh && env.BOT_KV) {
     try {
-      const cached = await env.BOT_KV.get("miniapp_data_v6");
+      const cached = await env.BOT_KV.get("miniapp_data_v7");
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Date.now() - parsed.ts < 5 * 60 * 1000) return parsed.data;
@@ -326,7 +326,7 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
 
   if (env.BOT_KV) {
     try {
-      await env.BOT_KV.put("miniapp_data_v6", JSON.stringify({ ts: Date.now(), data: payload }), {
+      await env.BOT_KV.put("miniapp_data_v7", JSON.stringify({ ts: Date.now(), data: payload }), {
         expirationTtl: 1800,
       });
     } catch {}
@@ -335,33 +335,41 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
   return payload;
 }
 
-function renderMiniAppHtml(pageToken) {
+function renderMiniAppHtml(pageToken, initialData, isBaleClient) {
+  const sdkScript = isBaleClient
+    ? `<script async src="https://tapi.bale.ai/js/bale-web-app.js" onload="initHostApp()"></script>`
+    : `<script async src="https://telegram.org/js/telegram-web-app.js" onload="initHostApp()"></script>
+<script async src="https://tapi.bale.ai/js/bale-web-app.js" onload="initHostApp()"></script>`;
+
   return `<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
 <title>هواشناسی زنده فارس</title>
-<script async src="https://tapi.bale.ai/js/bale-web-app.js" onload="initHostApp()"></script>
-<script async src="https://telegram.org/js/telegram-web-app.js" onload="initHostApp()"></script>
+${sdkScript}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{
-  --bg1:#165ab8;--bg2:#3b8eea;--bg3:#7cc0fb;
-  --glass:rgba(255,255,255,0.13);
-  --glass-top:rgba(255,255,255,0.34);
-  --glass-border:rgba(255,255,255,0.2);
+  --bg1:#1150ab;--bg2:#2f80e0;--bg3:#6db5f5;
+  --card-bg:linear-gradient(155deg,rgba(255,255,255,0.20) 0%,rgba(255,255,255,0.08) 100%);
+  --card-border:rgba(255,255,255,0.22);
+  --card-top:rgba(255,255,255,0.42);
+  --chip-bg:rgba(255,255,255,0.14);
+  --chip-active-bg:#ffffff;--chip-active-text:#0f172a;
   --text:#ffffff;--muted:rgba(255,255,255,0.78);
+  --pop:#bae6fd;--divider:rgba(255,255,255,0.14);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 body{
   font-family:'Vazirmatn',system-ui,-apple-system,Tahoma,sans-serif;color:var(--text);
   min-height:100vh;overflow-x:hidden;position:relative;
   background:linear-gradient(175deg,var(--bg1) 0%,var(--bg2) 52%,var(--bg3) 100%);
-  transition:background 0.85s ease;
+  transition:color 0.25s ease;
 }
 
+/* تم‌های آسمان زنده */
 body.theme-clear-day{--bg1:#1150ab;--bg2:#2f80e0;--bg3:#6db5f5}
 body.theme-clear-night{--bg1:#050a18;--bg2:#0e1b3d;--bg3:#1c3163}
 body.theme-partly-day{--bg1:#225899;--bg2:#4c87c4;--bg3:#86b3de}
@@ -373,139 +381,173 @@ body.theme-snow{--bg1:#334d68;--bg2:#597a99;--bg3:#8cabca}
 body.theme-fog{--bg1:#434d57;--bg2:#64707d;--bg3:#8c98a3}
 body.theme-dust{--bg1:#5e472d;--bg2:#876742;--bg3:#b09068}
 
-#sky-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;transition:opacity 0.35s ease}
-.sun-glow{
-  position:fixed;top:-80px;left:-70px;width:270px;height:270px;border-radius:50%;
-  background:radial-gradient(circle,rgba(255,244,184,0.52) 0%,rgba(255,215,100,0.12) 45%,transparent 72%);
-  pointer-events:none;z-index:0;opacity:0;transition:opacity 0.8s ease;
+/* حالت شب (مشکی OLED) */
+body.mode-dark{
+  --bg1:#05070a;--bg2:#0c1017;--bg3:#121822;
+  --card-bg:linear-gradient(155deg,rgba(255,255,255,0.08) 0%,rgba(255,255,255,0.03) 100%);
+  --card-border:rgba(255,255,255,0.10);
+  --card-top:rgba(255,255,255,0.20);
+  --chip-bg:rgba(255,255,255,0.07);
+  --chip-active-bg:#ffffff;--chip-active-text:#090d16;
+  --text:#f8fafc;--muted:#94a3b8;
+  --pop:#7dd3fc;--divider:rgba(255,255,255,0.08);
 }
-body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
+
+/* حالت روز (سفید تمیز) */
+body.mode-light{
+  --bg1:#f1f5f9;--bg2:#f8fafc;--bg3:#ffffff;
+  --card-bg:linear-gradient(155deg,rgba(255,255,255,0.95) 0%,rgba(241,245,249,0.9) 100%);
+  --card-border:rgba(15,23,42,0.09);
+  --card-top:rgba(255,255,255,1);
+  --chip-bg:rgba(15,23,42,0.06);
+  --chip-active-bg:#0f172a;--chip-active-text:#ffffff;
+  --text:#0f172a;--muted:#475569;
+  --pop:#0284c7;--divider:rgba(15,23,42,0.08);
+}
+
+#sky-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;transition:opacity 0.3s ease}
+body.mode-light #sky-canvas{opacity:0.45}
 
 .app{
   position:relative;z-index:2;max-width:480px;margin:0 auto;
-  padding:14px 16px 26px;display:flex;flex-direction:column;gap:14px;
+  padding:12px 15px 24px;display:flex;flex-direction:column;gap:13px;
 }
 
-.city-bar{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;scrollbar-width:none}
+.top-row{display:flex;align-items:center;gap:8px}
+.city-bar{display:flex;gap:7px;overflow-x:auto;padding:2px 0;scrollbar-width:none;flex:1}
 .city-bar::-webkit-scrollbar{display:none}
 .city-chip{
-  flex-shrink:0;background:rgba(255,255,255,0.13);
-  border:1px solid rgba(255,255,255,0.2);color:#fff;
-  padding:7px 15px;border-radius:999px;font-family:inherit;
-  font-size:13px;font-weight:600;cursor:pointer;
-  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:all 0.2s ease;
+  flex-shrink:0;background:var(--chip-bg);
+  border:1px solid var(--card-border);color:var(--text);
+  padding:6px 14px;border-radius:999px;font-family:inherit;
+  font-size:13px;font-weight:600;cursor:pointer;transition:transform 0.12s,background 0.15s;
 }
-.city-chip.active{background:#fff;color:#0f172a;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,0.18)}
+.city-chip:active{transform:scale(0.95)}
+.city-chip.active{background:var(--chip-active-bg);color:var(--chip-active-text);font-weight:800;border-color:transparent;box-shadow:0 4px 12px rgba(0,0,0,0.14)}
 
-/* انیمیشن نرم جابه‌جایی بین شهرها */
-#stage{
-  display:flex;flex-direction:column;gap:14px;
-  transition:transform 0.24s cubic-bezier(0.22,1,0.36,1),opacity 0.22s ease;
-  will-change:transform,opacity;
+.mode-btn{
+  flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;border-radius:50%;
+  background:var(--chip-bg);border:1px solid var(--card-border);
+  color:var(--text);cursor:pointer;font-size:15px;transition:transform 0.12s;
 }
-#stage.slide-out{opacity:0.2;transform:translateX(-14px)}
-#stage.slide-in{opacity:0.2;transform:translateX(14px)}
+.mode-btn:active{transform:scale(0.9)}
 
-.hero{text-align:center;padding:6px 8px 4px}
-.city-title{font-size:28px;font-weight:800;letter-spacing:-0.3px}
-.date-sub{font-size:12.5px;color:var(--muted);margin-top:2px}
-.hero-temp-wrap{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0 2px}
-.hero-svg{width:66px;height:66px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.2));transition:transform 0.35s ease}
-.temp-main{font-size:80px;font-weight:300;line-height:1;letter-spacing:-2px;text-shadow:0 6px 20px rgba(0,0,0,0.16);font-variant-numeric:tabular-nums}
-.cond-line{font-size:16.5px;font-weight:700}
-.minmax-line{font-size:13px;color:var(--muted);margin-top:4px}
+#stage{display:flex;flex-direction:column;gap:13px;will-change:transform,opacity}
+#stage.pop-in{animation:popFade 0.22s cubic-bezier(0.22,1,0.36,1)}
+@keyframes popFade{from{opacity:0.45;transform:translate3d(0,5px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 
-/* کارت شیشه‌ای با نورپردازی خیلی ظریف و کم‌فشار */
+.hero{text-align:center;padding:4px 8px 2px}
+.city-title{font-size:27px;font-weight:800;letter-spacing:-0.3px}
+.date-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.hero-temp-wrap{display:flex;align-items:center;justify-content:center;gap:10px;margin:6px 0 2px}
+.hero-svg{
+  width:64px;height:64px;filter:drop-shadow(0 6px 12px rgba(0,0,0,0.18));
+  animation:floatIcon 4s ease-in-out infinite;will-change:transform;
+}
+@keyframes floatIcon{0%,100%{transform:translate3d(0,0,0)}50%{transform:translate3d(0,-3px,0)}}
+.temp-main{font-size:78px;font-weight:300;line-height:1;letter-spacing:-2px;font-variant-numeric:tabular-nums}
+.cond-line{font-size:16px;font-weight:700}
+.minmax-line{font-size:12.5px;color:var(--muted);margin-top:3px}
+
+/* شیشه گرادیانتی فوق‌سبک بدون blur سنگین GPU */
 .card{
   position:relative;overflow:hidden;
-  background:var(--glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
-  border:1px solid var(--glass-border);
-  border-top:1.5px solid var(--glass-top);
-  border-radius:22px;padding:14px 16px;
-  box-shadow:0 10px 24px rgba(0,0,0,0.1),inset 0 1px 0 rgba(255,255,255,0.2);
+  background:var(--card-bg);
+  border:1px solid var(--card-border);
+  border-top:1.5px solid var(--card-top);
+  border-radius:20px;padding:13px 15px;
+  box-shadow:0 8px 20px rgba(0,0,0,0.08);
 }
-.card::before{
-  content:"";position:absolute;top:0;left:-60%;width:45%;height:1px;
-  background:linear-gradient(90deg,transparent,rgba(255,255,255,0.55),transparent);
-  opacity:0.55;pointer-events:none;
-  animation:glassSheen 9s ease-in-out infinite;
-}
-@keyframes glassSheen{
-  0%,65%{transform:translateX(0);opacity:0}
-  75%{opacity:0.6}
-  100%{transform:translateX(420%);opacity:0}
-}
-
 .card-head{
   display:flex;justify-content:space-between;align-items:center;
-  font-size:12.5px;font-weight:700;color:var(--muted);
-  margin-bottom:10px;padding-bottom:8px;
-  border-bottom:1px solid rgba(255,255,255,0.12);
+  font-size:12px;font-weight:700;color:var(--muted);
+  margin-bottom:9px;padding-bottom:7px;
+  border-bottom:1px solid var(--divider);
 }
 .head-title{display:flex;align-items:center;gap:6px}
 .head-actions{display:flex;align-items:center;gap:7px}
 
 .refresh-btn{
   display:inline-flex;align-items:center;justify-content:center;
-  width:26px;height:26px;border-radius:50%;
-  background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);
-  color:#fff;cursor:pointer;transition:background 0.2s,transform 0.2s;
+  width:25px;height:25px;border-radius:50%;
+  background:var(--chip-bg);border:1px solid var(--card-border);
+  color:var(--text);cursor:pointer;
 }
-.refresh-btn:active{transform:scale(0.9)}
-.refresh-btn.spinning svg{animation:spin 0.7s linear infinite}
+.refresh-btn.spinning svg{animation:spin 0.65s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-.hourly-row{display:flex;gap:14px;overflow-x:auto;padding:4px 2px;scrollbar-width:none}
+.hourly-row{display:flex;gap:14px;overflow-x:auto;padding:3px 2px;scrollbar-width:none}
 .hourly-row::-webkit-scrollbar{display:none}
-.h-item{flex-shrink:0;min-width:54px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
-.h-time{font-size:12px;color:var(--muted);font-weight:600}
-.h-svg{width:34px;height:34px}
-.h-pop{font-size:10.5px;color:#bae6fd;font-weight:700;min-height:14px}
-.h-temp{font-size:15px;font-weight:800}
+.h-item{flex-shrink:0;min-width:52px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px}
+.h-time{font-size:11.5px;color:var(--muted);font-weight:600}
+.h-svg{width:32px;height:32px}
+.h-pop{font-size:10.5px;color:var(--pop);font-weight:700;min-height:14px}
+.h-temp{font-size:14.5px;font-weight:800}
 
-.daily-list{display:flex;flex-direction:column;gap:11px}
-.d-row{display:grid;grid-template-columns:1.15fr 0.8fr 1.35fr;align-items:center;font-size:14px;font-weight:600}
+.daily-list{display:flex;flex-direction:column;gap:10px}
+.d-row{display:grid;grid-template-columns:1.15fr 0.8fr 1.35fr;align-items:center;font-size:13.5px;font-weight:600}
 .d-mid{display:flex;align-items:center;gap:6px;justify-content:center}
-.d-svg{width:30px;height:30px}
-.d-pop{font-size:11px;color:#bae6fd;font-weight:700;min-width:28px}
-.d-temps{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:13.5px}
-.bar-wrap{width:54px;height:5px;border-radius:99px;background:rgba(255,255,255,0.2);overflow:hidden}
-.bar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#7dd3fc,#fde047)}
+.d-svg{width:28px;height:28px}
+.d-pop{font-size:11px;color:var(--pop);font-weight:700;min-width:26px}
+.d-temps{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:13px}
+.bar-wrap{width:52px;height:5px;border-radius:99px;background:var(--divider);overflow:hidden}
+.bar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#38bdf8,#facc15)}
 
-.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .m-box{
-  background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);
-  border-top:1.5px solid rgba(255,255,255,0.3);
-  border-radius:18px;padding:12px 14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  background:var(--card-bg);border:1px solid var(--card-border);
+  border-top:1.5px solid var(--card-top);
+  border-radius:18px;padding:11px 13px;
 }
-.m-lbl{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:5px}
-.m-val{font-size:21px;font-weight:800}
-.m-sub{font-size:11.5px;color:var(--muted);margin-top:3px}
+.m-lbl{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);margin-bottom:4px}
+.m-val{font-size:20px;font-weight:800}
+.m-sub{font-size:11px;color:var(--muted);margin-top:2px}
 
 .footer-bar{
   display:flex;justify-content:space-between;align-items:center;
-  font-size:12px;color:var(--muted);padding:6px 4px 0;
+  gap:8px;padding:4px 2px 0;
 }
-.footer-left{display:flex;align-items:center;gap:8px}
-.share-mini{
+.footer-btns{display:flex;align-items:center;gap:6px}
+.mini-btn{
   display:inline-flex;align-items:center;gap:4px;
-  background:transparent;border:1px solid rgba(255,255,255,0.18);
-  color:rgba(255,255,255,0.7);padding:5px 10px;border-radius:999px;
+  background:transparent;border:1px solid var(--card-border);
+  color:var(--muted);padding:5px 10px;border-radius:999px;
   font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
-  transition:all 0.2s;
 }
-.share-mini:active{background:rgba(255,255,255,0.15);color:#fff}
 .ch-btn{
-  display:inline-flex;align-items:center;gap:6px;
-  background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.28);
-  color:#fff;text-decoration:none;padding:7px 14px;border-radius:999px;
-  font-weight:700;font-size:12px;
+  display:inline-flex;align-items:center;gap:5px;
+  background:var(--chip-bg);border:1px solid var(--card-border);
+  color:var(--text);text-decoration:none;padding:6px 13px;border-radius:999px;
+  font-weight:700;font-size:11.5px;
+}
+.copyright{
+  text-align:center;font-size:10.5px;color:var(--muted);
+  opacity:0.78;padding-top:4px;line-height:1.6;
 }
 .ui-ico{width:14px;height:14px;flex-shrink:0}
+
+/* پنجره حریم خصوصی */
+.modal-bg{
+  position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.62);
+  display:none;align-items:center;justify-content:center;padding:18px;
+}
+.modal-bg.open{display:flex}
+.modal-box{
+  width:100%;max-width:400px;background:#0f172a;color:#f8fafc;
+  border:1px solid rgba(255,255,255,0.15);border-radius:22px;padding:18px;
+  box-shadow:0 20px 45px rgba(0,0,0,0.45);
+}
+body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,0.12)}
+.modal-title{font-size:15px;font-weight:800;margin-bottom:10px;display:flex;align-items:center;gap:6px}
+.modal-list{list-style:none;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.75;opacity:0.92}
+.modal-close{
+  margin-top:14px;width:100%;padding:9px;border-radius:12px;border:none;
+  background:#2563eb;color:#fff;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;
+}
 </style>
 </head>
 <body class="theme-clear-day">
-<div class="sun-glow"></div>
 <canvas id="sky-canvas"></canvas>
 
 <svg width="0" height="0" style="position:absolute">
@@ -542,28 +584,31 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 </svg>
 
 <div class="app">
-  <div class="city-bar" id="city-bar"></div>
+  <div class="top-row">
+    <div class="city-bar" id="city-bar"></div>
+    <button class="mode-btn" id="mode-btn" type="button" title="تغییر حالت شب و روز" aria-label="تغییر حالت نمایش">🌤</button>
+  </div>
 
   <div id="stage">
     <div class="hero">
       <div class="city-title" id="city-name">شیراز</div>
-      <div class="date-sub" id="date-sub">در حال بارگذاری...</div>
+      <div class="date-sub" id="date-sub">...</div>
       <div class="hero-temp-wrap">
         <div id="hero-icon-box"></div>
         <div class="temp-main" id="temp-main">--°</div>
       </div>
-      <div class="cond-line" id="cond-line">در حال دریافت وضعیت</div>
+      <div class="cond-line" id="cond-line">در حال دریافت...</div>
       <div class="minmax-line" id="minmax-line">بیشینه --° • کمینه --°</div>
     </div>
 
-    <div class="card weather-surface">
+    <div class="card">
       <div class="card-head">
         <span class="head-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           پیش‌بینی ساعتی
         </span>
         <div class="head-actions">
-          <span id="upd-time">به‌روزرسانی زنده</span>
+          <span id="upd-time">زنده</span>
           <button class="refresh-btn" id="refresh-btn" title="به‌روزرسانی" aria-label="به‌روزرسانی">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           </button>
@@ -572,7 +617,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
       <div class="hourly-row" id="hourly-row"></div>
     </div>
 
-    <div class="card weather-surface">
+    <div class="card">
       <div class="card-head">
         <span class="head-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
@@ -584,7 +629,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
     </div>
 
     <div class="metrics">
-      <div class="m-box weather-surface">
+      <div class="m-box">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
           شاخص آلودگی (AQI)
@@ -592,7 +637,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
         <div class="m-val" id="m-aqi">--</div>
         <div class="m-sub" id="m-aqi-sub">در حال بررسی</div>
       </div>
-      <div class="m-box weather-surface">
+      <div class="m-box">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
           دمای حسی
@@ -600,7 +645,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
         <div class="m-val" id="m-feels">--°</div>
         <div class="m-sub">حس واقعی دما</div>
       </div>
-      <div class="m-box weather-surface">
+      <div class="m-box">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
           رطوبت هوا
@@ -608,7 +653,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
         <div class="m-val" id="m-hum">--٪</div>
         <div class="m-sub">رطوبت نسبی</div>
       </div>
-      <div class="m-box weather-surface">
+      <div class="m-box">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2"/></svg>
           سرعت باد
@@ -620,18 +665,36 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
   </div>
 
   <div class="footer-bar">
-    <div class="footer-left">
-      <button class="share-mini" id="share-btn" type="button">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-        <span id="share-lbl">اشتراک</span>
-      </button>
+    <div class="footer-btns">
+      <button class="mini-btn" id="privacy-btn" type="button">🔒 حریم خصوصی</button>
+      <button class="mini-btn" id="share-btn" type="button"><span id="share-lbl">اشتراک</span></button>
     </div>
     <a class="ch-btn" id="ch-link" href="https://t.me/TatiliFars" target="_blank">کانال تعطیلی فارس</a>
+  </div>
+
+  <div class="copyright">
+    © تمامی حقوق این مینی‌اپ محفوظ و متعلق به <b>پارسا جوجو</b> است.
+  </div>
+</div>
+
+<!-- پنجره قوانین حریم خصوصی و امنیت -->
+<div class="modal-bg" id="privacy-modal">
+  <div class="modal-box">
+    <div class="modal-title">🔒 حریم خصوصی و امنیت داده‌ها</div>
+    <ul class="modal-list">
+      <li>• این مینی‌اپ هیچ‌گونه دسترسی به <b>دوربین، میکروفون، مخاطبین، پیام‌ها یا موقعیت مکانی دقیق (GPS)</b> شما ندارد و هیچ صدا یا تصویری ضبط نمی‌کند.</li>
+      <li>• هیچ اطلاعات شخصی یا هویتی از کاربران روی سرور ذخیره نمی‌شود.</li>
+      <li>• نام شهر انتخابی و تم نمایش (شب/روز) فقط روی حافظه گوشی خودتان نگهداری می‌شود.</li>
+      <li>• تمامی ارتباطات به صورت رمزنگاری‌شده (HTTPS) انجام می‌گیرد.</li>
+    </ul>
+    <button class="modal-close" id="privacy-close" type="button">متوجه شدم</button>
   </div>
 </div>
 
 <script>
 const PAGE_TOKEN = ${JSON.stringify(pageToken)};
+const INITIAL_DATA = ${JSON.stringify(initialData || null)};
+
 function initHostApp() {
   if (window.Telegram?.WebApp) {
     window.Telegram.WebApp.ready();
@@ -646,10 +709,35 @@ function initHostApp() {
 }
 initHostApp();
 
-let appData = null;
+let appData = INITIAL_DATA;
 let selectedCityId = localStorage.getItem("tf_city") || "shiraz";
+let displayMode = localStorage.getItem("tf_mode") || "sky"; // sky | dark | light
 let displayedTemp = null;
 let tempAnimId = null;
+
+function applyDisplayMode() {
+  document.body.classList.remove("mode-dark", "mode-light");
+  const btn = document.getElementById("mode-btn");
+  if (displayMode === "dark") {
+    document.body.classList.add("mode-dark");
+    if (btn) btn.textContent = "🌙";
+  } else if (displayMode === "light") {
+    document.body.classList.add("mode-light");
+    if (btn) btn.textContent = "☀️";
+  } else {
+    if (btn) btn.textContent = "🌤";
+  }
+}
+applyDisplayMode();
+
+document.getElementById("mode-btn").addEventListener("click", () => {
+  displayMode = displayMode === "sky" ? "dark" : displayMode === "dark" ? "light" : "sky";
+  try { localStorage.setItem("tf_mode", displayMode); } catch {}
+  applyDisplayMode();
+  if (window.Telegram?.WebApp?.HapticFeedback) {
+    window.Telegram.WebApp.HapticFeedback.selectionChanged();
+  }
+});
 
 function get3DWeatherSvg(type, cls) {
   const cl = '<path d="M18 39h27a10 10 0 0 0 1.3-19.9A14 14 0 0 0 19 16 11.5 11.5 0 0 0 18 39z" fill="url(#g-cl-l)"/>';
@@ -668,9 +756,9 @@ function get3DWeatherSvg(type, cls) {
     "drizzle": sunC + cl + '<g stroke="url(#g-rn)" stroke-width="2.6" stroke-linecap="round"><line x1="24" y1="44" x2="21" y2="51"/><line x1="34" y1="44" x2="31" y2="51"/><line x1="44" y1="44" x2="41" y2="51"/></g>',
     "rain": cd + '<g stroke="url(#g-rn)" stroke-width="2.8" stroke-linecap="round"><line x1="22" y1="44" x2="18" y2="54"/><line x1="32" y1="44" x2="28" y2="56"/><line x1="42" y1="44" x2="38" y2="54"/></g>',
     "storm": cd + '<polygon points="33,38 25,50 32,50 29,59 41,46 34,46" fill="url(#g-bt)"/><line x1="20" y1="44" x2="17" y2="52" stroke="url(#g-rn)" stroke-width="2.4" stroke-linecap="round"/><line x1="45" y1="44" x2="42" y2="52" stroke="url(#g-rn)" stroke-width="2.4" stroke-linecap="round"/>',
-    "snow": cl + '<g fill="#FFF"><circle cx="23" cy="47" r="2.5"/><circle cx="33" cy="52" r="2.7"/><circle cx="43" cy="47" r="2.5"/></g>',
-    "fog": cl + '<g stroke="#E2E8F0" stroke-width="2.8" stroke-linecap="round" opacity="0.85"><line x1="16" y1="45" x2="48" y2="45"/><line x1="20" y1="51" x2="44" y2="51"/></g>',
-    "dust": '<g stroke="#FCD34D" stroke-width="3" stroke-linecap="round" opacity="0.9"><path d="M14 25h28a4 4 0 1 0-4-4"/><path d="M12 34h36a4 4 0 1 1-4 4"/><path d="M18 43h22a3.5 3.5 0 1 1-3.5 3.5"/></g>',
+    "snow": cl + '<g fill="#CBD5E1"><circle cx="23" cy="47" r="2.5"/><circle cx="33" cy="52" r="2.7"/><circle cx="43" cy="47" r="2.5"/></g>',
+    "fog": cl + '<g stroke="#94A3B8" stroke-width="2.8" stroke-linecap="round" opacity="0.85"><line x1="16" y1="45" x2="48" y2="45"/><line x1="20" y1="51" x2="44" y2="51"/></g>',
+    "dust": '<g stroke="#F59E0B" stroke-width="3" stroke-linecap="round" opacity="0.9"><path d="M14 25h28a4 4 0 1 0-4-4"/><path d="M12 34h36a4 4 0 1 1-4 4"/><path d="M18 43h22a3.5 3.5 0 1 1-3.5 3.5"/></g>',
   };
   return '<svg class="' + cls + '" viewBox="0 0 64 64" fill="none">' + (svgs[type] || svgs["clear-day"]) + '</svg>';
 }
@@ -692,10 +780,9 @@ function aqiInfo(aqi) {
   if (aqi <= 100) return "🟡 قابل قبول";
   if (aqi <= 150) return "🟠 ناسالم (گروه‌های حساس)";
   if (aqi <= 200) return "🔴 ناسالم برای همه";
-  return "🟣 بسیار ناسالم و خطرناک";
+  return "🟣 بسیار ناسالم";
 }
 
-/* --- شمارنده نرم دما --- */
 function animateTemp(target) {
   const el = document.getElementById("temp-main");
   if (tempAnimId) cancelAnimationFrame(tempAnimId);
@@ -706,86 +793,59 @@ function animateTemp(target) {
   }
   const start = displayedTemp;
   const startTime = performance.now();
-  const dur = 280;
   function step(now) {
-    const p = Math.min(1, (now - startTime) / dur);
+    const p = Math.min(1, (now - startTime) / 240);
     const ease = 1 - Math.pow(1 - p, 3);
-    const val = Math.round(start + (target - start) * ease);
-    el.textContent = val + "°";
+    el.textContent = Math.round(start + (target - start) * ease) + "°";
     if (p < 1) tempAnimId = requestAnimationFrame(step);
     else displayedTemp = target;
   }
   tempAnimId = requestAnimationFrame(step);
 }
 
-/* --- موتور انیمیشن فوق‌سبک با تطبیق خودکار فریم‌ریت و توقف در پس‌زمینه --- */
+/* --- موتور انیمیشن قفل‌شده روی ۳۰ فریم (فوق‌سبک و بدون لگ) --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d", { alpha: true });
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
-let particles = [], splashes = [], snowCaps = [], stars = [], flashAlpha = 0;
-let cardSurfaces = [];
-let lastTime = performance.now();
-let rafId = null;
-let slowFrames = 0;
-let qualityScale = 1;
-
-function updateCardSurfaces() {
-  const els = document.querySelectorAll(".weather-surface");
-  const list = [];
-  for (let i = 0; i < els.length; i++) {
-    const r = els[i].getBoundingClientRect();
-    if (r.width > 0 && r.bottom > 0 && r.top < H) {
-      list.push({ left: r.left + 12, right: r.right - 12, top: r.top });
-    }
-  }
-  cardSurfaces = list;
-}
+let particles = [], stars = [], flashAlpha = 0;
+let lastFrame = 0, rafId = null;
 
 function resizeCanvas() {
   W = canvas.width = window.innerWidth;
   H = canvas.height = window.innerHeight;
-  updateCardSurfaces();
 }
 window.addEventListener("resize", resizeCanvas);
-window.addEventListener("scroll", updateCardSurfaces, { passive: true });
 resizeCanvas();
 
 function initParticles() {
-  particles = []; splashes = []; snowCaps = []; stars = [];
-  updateCardSurfaces();
-
+  particles = []; stars = [];
   if (!currentIsDay && (currentScene === "clear" || currentScene === "partly")) {
-    const count = Math.round(38 * qualityScale);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < 32; i++) {
       stars.push({
-        x: Math.random() * W, y: Math.random() * H * 0.6,
-        r: Math.random() * 1.4 + 0.4, a: Math.random(),
-        da: (Math.random() * 0.7 + 0.25) * (Math.random() < 0.5 ? 1 : -1),
+        x: Math.random() * W, y: Math.random() * H * 0.55,
+        r: Math.random() * 1.3 + 0.4, a: Math.random(),
+        da: (Math.random() * 0.6 + 0.2) * (Math.random() < 0.5 ? 1 : -1),
       });
     }
   }
   if (currentScene === "rain" || currentScene === "storm") {
-    const drops = Math.round((currentScene === "storm" ? 68 : 48) * qualityScale);
+    const drops = currentScene === "storm" ? 54 : 38;
     for (let i = 0; i < drops; i++) {
-      const near = Math.random() < 0.45;
+      const near = i % 2 === 0;
       particles.push({
-        x: Math.random() * W,
-        y: Math.random() * H,
-        len: near ? 18 + Math.random() * 12 : 10 + Math.random() * 8,
-        vy: near ? 720 + Math.random() * 200 : 490 + Math.random() * 150,
-        vx: near ? -90 : -60,
+        x: Math.random() * W, y: Math.random() * H,
+        len: near ? 18 : 11,
+        vy: near ? 680 : 460,
+        vx: near ? -80 : -55,
         near,
-        cd: 0,
       });
     }
   } else if (currentScene === "snow") {
-    const flakes = Math.round(46 * qualityScale);
-    for (let i = 0; i < flakes; i++) {
+    for (let i = 0; i < 36; i++) {
       particles.push({
-        x: Math.random() * W,
-        y: Math.random() * H,
-        r: 1.6 + Math.random() * 2.3,
-        vy: 48 + Math.random() * 45,
+        x: Math.random() * W, y: Math.random() * H,
+        r: 1.6 + Math.random() * 2,
+        vy: 45 + Math.random() * 40,
         drift: Math.random() * Math.PI * 2,
       });
     }
@@ -795,41 +855,21 @@ function initParticles() {
 function setScene(scene, isDay) {
   const changed = currentScene !== scene || currentIsDay !== isDay;
   currentScene = scene; currentIsDay = isDay;
-  document.body.className = "";
-  if (scene === "clear") document.body.classList.add(isDay ? "theme-clear-day" : "theme-clear-night");
-  else if (scene === "partly") document.body.classList.add(isDay ? "theme-partly-day" : "theme-partly-night");
-  else document.body.classList.add("theme-" + scene);
-
-  if (changed) {
-    // محو نرم ذرات قبلی و نمایش نرم ذرات جدید
-    canvas.style.opacity = "0";
-    setTimeout(() => {
-      initParticles();
-      canvas.style.opacity = "1";
-    }, 180);
-  }
+  const themeCls = scene === "clear" ? (isDay ? "theme-clear-day" : "theme-clear-night")
+    : scene === "partly" ? (isDay ? "theme-partly-day" : "theme-partly-night")
+    : "theme-" + scene;
+  document.body.className = themeCls + (displayMode === "dark" ? " mode-dark" : displayMode === "light" ? " mode-light" : "");
+  if (changed) initParticles();
 }
 
 function animateSky(now) {
-  const rawDt = (now - lastTime) / 1000;
-  lastTime = now;
-
-  // تطبیق خودکار فریم‌ریت برای گوشی‌های ضعیف‌تر
-  if (rawDt > 0.036 && qualityScale > 0.55) {
-    slowFrames++;
-    if (slowFrames > 25) {
-      qualityScale = 0.55;
-      slowFrames = 0;
-      if (particles.length > 24) particles.length = Math.ceil(particles.length * 0.55);
-    }
-  } else {
-    slowFrames = Math.max(0, slowFrames - 1);
-  }
-
-  const dt = Math.min(rawDt, 0.05);
+  rafId = requestAnimationFrame(animateSky);
+  if (now - lastFrame < 32) return; // قفل روی ~۳۰ فریم برای روانی کامل
+  const dt = Math.min((now - lastFrame) / 1000, 0.06);
+  lastFrame = now;
   ctx.clearRect(0, 0, W, H);
 
-  if (stars.length) {
+  if (stars.length && displayMode !== "light") {
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
       s.a += s.da * dt;
@@ -840,63 +880,23 @@ function animateSky(now) {
   }
 
   if (currentScene === "rain" || currentScene === "storm") {
-    ctx.lineCap = "round";
-    for (let layer = 0; layer < 2; layer++) {
-      const isNear = layer === 1;
-      ctx.strokeStyle = isNear ? "rgba(220,242,255,0.56)" : "rgba(200,228,255,0.26)";
-      ctx.lineWidth = isNear ? 1.45 : 1;
-      ctx.beginPath();
-      for (let i = 0; i < particles.length; i++) {
-        const p = particles[i];
-        if (p.near !== isNear) continue;
-        const prevY = p.y;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        if (p.cd > 0) p.cd -= dt;
-
-        let hit = false;
-        if (isNear && p.cd <= 0 && Math.random() < 0.55) {
-          for (let j = 0; j < cardSurfaces.length; j++) {
-            const s = cardSurfaces[j];
-            if (p.x >= s.left && p.x <= s.right && prevY <= s.top && p.y >= s.top) {
-              hit = true;
-              if (splashes.length < 30) {
-                splashes.push({ x: p.x, y: s.top, vx: -28, vy: -50, life: 0.22 });
-                splashes.push({ x: p.x, y: s.top, vx: 26, vy: -44, life: 0.22 });
-              }
-              break;
-            }
-          }
-        }
-
-        if (hit || p.y > H) {
-          p.y = -20 - Math.random() * 50;
-          p.x = Math.random() * (W + 50);
-          p.cd = 0.08;
-        } else {
-          if (p.x < 0) p.x += W;
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + p.vx * 0.022, p.y + p.len);
-        }
-      }
-      ctx.stroke();
+    const isLight = displayMode === "light";
+    ctx.strokeStyle = isLight ? "rgba(2,132,199,0.35)" : "rgba(215,238,255,0.48)";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.y > H) { p.y = -20; p.x = Math.random() * (W + 40); }
+      if (p.x < 0) p.x += W;
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + p.vx * 0.022, p.y + p.len);
     }
+    ctx.stroke();
 
-    if (splashes.length) {
-      ctx.fillStyle = "rgba(230,248,255,0.75)";
-      for (let i = splashes.length - 1; i >= 0; i--) {
-        const sp = splashes[i];
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
-        sp.vy += 260 * dt;
-        sp.life -= dt;
-        if (sp.life <= 0) splashes.splice(i, 1);
-        else { ctx.beginPath(); ctx.arc(sp.x, sp.y, 1.2, 0, Math.PI * 2); ctx.fill(); }
-      }
-    }
-
-    if (currentScene === "storm") {
-      if (Math.random() < 0.38 * dt) flashAlpha = 0.42;
+    if (currentScene === "storm" && !isLight) {
+      if (Math.random() < 0.35 * dt) flashAlpha = 0.38;
       if (flashAlpha > 0) {
         ctx.fillStyle = "rgba(235,245,255," + flashAlpha.toFixed(2) + ")";
         ctx.fillRect(0, 0, W, H);
@@ -906,61 +906,43 @@ function animateSky(now) {
   }
 
   if (currentScene === "snow") {
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.fillStyle = displayMode === "light" ? "rgba(100,116,139,0.45)" : "rgba(255,255,255,0.8)";
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
-      const prevY = p.y;
-      p.drift += 1.5 * dt;
-      p.x += Math.sin(p.drift) * 22 * dt;
+      p.drift += 1.4 * dt;
+      p.x += Math.sin(p.drift) * 20 * dt;
       p.y += p.vy * dt;
-
-      let landed = false;
-      for (let j = 0; j < cardSurfaces.length; j++) {
-        const s = cardSurfaces[j];
-        if (p.x >= s.left && p.x <= s.right && prevY <= s.top && p.y >= s.top) {
-          landed = true;
-          if (snowCaps.length < 75) snowCaps.push({ x: p.x, y: s.top, r: p.r * 1.1, life: 3.8 });
-          break;
-        }
-      }
-
-      if (landed || p.y > H) { p.y = -12; p.x = Math.random() * W; }
-      else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
-    }
-
-    for (let i = snowCaps.length - 1; i >= 0; i--) {
-      const sc = snowCaps[i];
-      sc.life -= dt;
-      if (sc.life <= 0) snowCaps.splice(i, 1);
-      else {
-        ctx.fillStyle = "rgba(255,255,255," + Math.min(0.8, sc.life * 0.35).toFixed(2) + ")";
-        ctx.beginPath(); ctx.ellipse(sc.x, sc.y, sc.r * 1.4, sc.r * 0.7, 0, 0, Math.PI * 2); ctx.fill();
-      }
+      if (p.y > H) { p.y = -10; p.x = Math.random() * W; }
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
     }
   }
-
-  rafId = requestAnimationFrame(animateSky);
 }
 
-function startLoop() {
-  if (!rafId) {
-    lastTime = performance.now();
-    rafId = requestAnimationFrame(animateSky);
-  }
-}
-function stopLoop() {
-  if (rafId) {
-    cancelAnimationFrame(rafId);
-    rafId = null;
-  }
-}
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopLoop();
-  else startLoop();
-});
+function startLoop() { if (!rafId) { lastFrame = performance.now(); rafId = requestAnimationFrame(animateSky); } }
+function stopLoop() { if (rafId) { cancelAnimationFrame(rafId); rafId = null; } }
+document.addEventListener("visibilitychange", () => (document.hidden ? stopLoop() : startLoop()));
 startLoop();
 
-function applyCityDom(c) {
+function renderCity(cityId, animateSwitch = false) {
+  selectedCityId = cityId;
+  try { localStorage.setItem("tf_city", cityId); } catch {}
+  if (!appData) return;
+  const c = appData.cities.find((x) => x.id === cityId) || appData.cities[0];
+
+  document.querySelectorAll(".city-chip").forEach((el) => {
+    el.classList.toggle("active", el.dataset.id === c.id);
+  });
+
+  if (animateSwitch) {
+    const st = document.getElementById("stage");
+    st.classList.remove("pop-in");
+    void st.offsetWidth;
+    st.classList.add("pop-in");
+    if (window.Telegram?.WebApp?.HapticFeedback) {
+      window.Telegram.WebApp.HapticFeedback.selectionChanged();
+    }
+  }
+
   const info = decodeWeather(c.code, c.day, c.aqi);
   setScene(info.scene, c.day);
 
@@ -977,8 +959,7 @@ function applyCityDom(c) {
   document.getElementById("m-hum").textContent = c.hum + "٪";
   document.getElementById("m-wind").textContent = c.wind;
 
-  const hRow = document.getElementById("hourly-row");
-  hRow.innerHTML = c.hourly.map((h, idx) => {
+  document.getElementById("hourly-row").innerHTML = c.hourly.map((h, idx) => {
     const hInfo = decodeWeather(h.c, h.d, 40);
     return '<div class="h-item"><div class="h-time">' + (idx === 0 ? "اکنون" : h.t) + '</div>' +
       get3DWeatherSvg(hInfo.iconType, "h-svg") +
@@ -986,43 +967,13 @@ function applyCityDom(c) {
       '<div class="h-temp">' + h.tmp + '°</div></div>';
   }).join("");
 
-  const dList = document.getElementById("daily-list");
-  dList.innerHTML = c.daily.map((d) => {
+  document.getElementById("daily-list").innerHTML = c.daily.map((d) => {
     const dInfo = decodeWeather(d.c, 1, 40);
     return '<div class="d-row"><div>' + d.day + '</div><div class="d-mid">' +
       get3DWeatherSvg(dInfo.iconType, "d-svg") +
       '<span class="d-pop">' + (d.p >= 15 ? d.p + "٪" : "") + '</span></div>' +
       '<div class="d-temps"><span style="opacity:0.75">' + d.min + '°</span><div class="bar-wrap"><div class="bar-fill"></div></div><span>' + d.max + '°</span></div></div>';
   }).join("");
-
-  setTimeout(updateCardSurfaces, 90);
-}
-
-function renderCity(cityId, animateSwitch = false) {
-  selectedCityId = cityId;
-  try { localStorage.setItem("tf_city", cityId); } catch {}
-  if (!appData) return;
-  const c = appData.cities.find((x) => x.id === cityId) || appData.cities[0];
-
-  document.querySelectorAll(".city-chip").forEach((el) => {
-    el.classList.toggle("active", el.dataset.id === c.id);
-  });
-
-  if (!animateSwitch) {
-    applyCityDom(c);
-    return;
-  }
-
-  const stage = document.getElementById("stage");
-  stage.classList.add("slide-out");
-  setTimeout(() => {
-    applyCityDom(c);
-    stage.classList.remove("slide-out");
-    stage.classList.add("slide-in");
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => stage.classList.remove("slide-in"));
-    });
-  }, 150);
 }
 
 function buildCityBar() {
@@ -1033,9 +984,7 @@ function buildCityBar() {
     btn.className = "city-chip";
     btn.dataset.id = c.id;
     btn.textContent = c.name;
-    btn.onclick = () => {
-      if (selectedCityId !== c.id) renderCity(c.id, true);
-    };
+    btn.onclick = () => { if (selectedCityId !== c.id) renderCity(c.id, true); };
     bar.appendChild(btn);
   });
 }
@@ -1059,7 +1008,7 @@ async function loadAllData(manual = false) {
   } catch {
     if (!appData) document.getElementById("cond-line").textContent = "⚠️ خطا در اتصال";
   } finally {
-    if (refBtn) setTimeout(() => refBtn.classList.remove("spinning"), 400);
+    if (refBtn) setTimeout(() => refBtn.classList.remove("spinning"), 350);
   }
 }
 
@@ -1077,22 +1026,33 @@ document.getElementById("share-btn").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(text);
     lbl.textContent = "کپی شد ✓";
-    setTimeout(() => (lbl.textContent = "اشتراک"), 1800);
+    setTimeout(() => (lbl.textContent = "اشتراک"), 1600);
   } catch {}
 });
 
-// باز شدن فوری با کش گوشی قبل از دریافت آپدیت جدید
-try {
-  const cached = JSON.parse(localStorage.getItem("tf_cache") || "null");
-  if (cached && Array.isArray(cached.cities)) {
-    appData = cached;
-    buildCityBar();
-    document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
-    renderCity(selectedCityId, false);
-  }
-} catch {}
+const pModal = document.getElementById("privacy-modal");
+document.getElementById("privacy-btn").addEventListener("click", () => pModal.classList.add("open"));
+document.getElementById("privacy-close").addEventListener("click", () => pModal.classList.remove("open"));
+pModal.addEventListener("click", (e) => { if (e.target === pModal) pModal.classList.remove("open"); });
 
-loadAllData(false);
+if (appData && Array.isArray(appData.cities)) {
+  try { localStorage.setItem("tf_cache", JSON.stringify(appData)); } catch {}
+  buildCityBar();
+  document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
+  renderCity(selectedCityId, false);
+} else {
+  try {
+    const cached = JSON.parse(localStorage.getItem("tf_cache") || "null");
+    if (cached && Array.isArray(cached.cities)) {
+      appData = cached;
+      buildCityBar();
+      document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
+      renderCity(selectedCityId, false);
+    }
+  } catch {}
+  loadAllData(false);
+}
+
 setInterval(() => { if (!document.hidden) loadAllData(false); }, 5 * 60 * 1000);
 </script>
 </body>
@@ -1123,7 +1083,13 @@ async function handleBotUpdate(env, update, appUrl) {
   if (text.startsWith("/start") || text === "/app" || text === "/hava") {
     await tg(cfg.BOT_TOKEN, "sendMessage", {
       chat_id: msg.chat.id,
-      text: "🌤 <b>هواشناسی زنده شهرهای فارس</b>\n\nبرای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی و شاخص آلودگی هوا، روی دکمه زیر بزن:",
+      text:
+        "🌤 <b>هواشناسی زنده شهرهای فارس</b>\n\n" +
+        "برای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی و شاخص آلودگی هوا، روی دکمه زیر بزنید.\n\n" +
+        "🔒 <b>تضمین حریم خصوصی و امنیت شما:</b>\n" +
+        "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
+        "• هیچ صدا، تصویر یا اطلاعات شخصی از شما ضبط و ذخیره نمی‌شود.\n\n" +
+        "© طراحی و توسعه توسط <b>پارسا جوجو</b>",
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
@@ -1149,7 +1115,13 @@ async function handleBaleUpdate(env, update, appUrl) {
   if (text.startsWith("/start") || text === "/app" || text === "/hava") {
     await baleApi(cfg.BALE_TOKEN, "sendMessage", {
       chat_id: msg.chat.id,
-      text: "🌤 هواشناسی زنده شهرهای فارس\n\nبرای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی و شاخص آلودگی هوا، روی دکمه زیر بزنید:",
+      text:
+        "🌤 هواشناسی زنده شهرهای فارس\n\n" +
+        "برای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی و شاخص آلودگی هوا، روی دکمه زیر بزنید.\n\n" +
+        "🔒 تضمین حریم خصوصی و امنیت شما:\n" +
+        "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
+        "• هیچ صدا، تصویر یا اطلاعات شخصی از شما ضبط و ذخیره نمی‌شود.\n\n" +
+        "© طراحی و توسعه توسط پارسا جوجو",
       reply_markup: {
         inline_keyboard: [
           [{ text: "🌤 باز کردن اپلیکیشن هواشناسی", web_app: { url: appUrl } }],
@@ -1197,8 +1169,16 @@ export default {
         });
       }
 
-      const pageToken = await createPageToken(cfg.WEBHOOK_SECRET);
-      return new Response(renderMiniAppHtml(pageToken), {
+      const ua = (request.headers.get("User-Agent") || "").toLowerCase();
+      const ref = (request.headers.get("Referer") || "").toLowerCase();
+      const isBaleClient = ua.includes("bale") || ref.includes("bale.ai") || ref.includes("ble.ir");
+
+      const [pageToken, initialData] = await Promise.all([
+        createPageToken(cfg.WEBHOOK_SECRET),
+        getWeatherAndAqiPayload(env).catch(() => null),
+      ]);
+
+      return new Response(renderMiniAppHtml(pageToken, initialData, isBaleClient), {
         headers: securityHeaders({ "Content-Type": "text/html; charset=utf-8" }),
       });
     }
