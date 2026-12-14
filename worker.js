@@ -1,4 +1,3 @@
-// مینی‌اپ شیشه‌ای و زنده هواشناسی و وضعیت تعطیلی مدارس فارس (@TatiliFars) - نسخه ۱۰ لایه امنیتی
 const CITIES = [
   { id: "shiraz", name: "شیراز", lat: 29.5918, lon: 52.5837 },
   { id: "sepidan", name: "سپیدان", lat: 30.2606, lon: 51.9839 },
@@ -14,7 +13,6 @@ const CITIES = [
 const CHANNEL_USERNAME = "TatiliFars";
 const memRateMap = new Map();
 
-// --- لایه ۱ و ۶: مقایسه امن زمانی (ضد Timing Attack) ---
 function timingSafeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
   let diff = 0;
@@ -32,7 +30,6 @@ async function hmacSha256Raw(keyData, message) {
   return await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message));
 }
 
-// --- لایه ۲: صدور و بررسی توکن امضاشده صفحه (جلوگیری از اسکرپ کردن API) ---
 async function createPageToken(secret, ip) {
   const exp = Date.now() + 10 * 60 * 1000;
   const sig = bufToHex(await hmacSha256Raw(secret, `${ip}:${exp}`)).slice(0, 32);
@@ -48,7 +45,6 @@ async function verifyPageToken(secret, ip, token) {
   return timingSafeEqual(sig, expected);
 }
 
-// --- لایه ۱: اعتبارسنجی رسمی امضای دیجیتال تلگرام (Telegram WebApp initData) ---
 async function verifyTelegramInitData(initData, botToken) {
   if (!initData || !botToken) return { valid: false };
   try {
@@ -56,7 +52,6 @@ async function verifyTelegramInitData(initData, botToken) {
     const hash = params.get("hash");
     const authDate = Number(params.get("auth_date") || "0");
     if (!hash || !authDate) return { valid: false };
-    // جلوگیری از Replay Attack (حداکثر ۲ ساعت اعتبار)
     if (Math.abs(Math.floor(Date.now() / 1000) - authDate) > 7200) return { valid: false };
 
     params.delete("hash");
@@ -77,7 +72,6 @@ async function verifyTelegramInitData(initData, botToken) {
   }
 }
 
-// --- لایه ۳: محدودیت نرخ درخواست (Rate Limiting در KV + حافظه) ---
 async function checkRateLimit(env, key, maxPerMin = 25) {
   const now = Date.now();
   if (env.BOT_KV) {
@@ -100,7 +94,6 @@ async function checkRateLimit(env, key, maxPerMin = 25) {
   return rec.count <= maxPerMin;
 }
 
-// --- لایه ۵: هدرهای امنیتی سخت‌گیرانه (CSP, Frame-Ancestors, XSS) ---
 function securityHeaders(extra = {}) {
   return {
     "X-Content-Type-Options": "nosniff",
@@ -148,7 +141,6 @@ async function tg(token, method, body) {
   }
 }
 
-// --- دریافت آخرین وضعیت تعطیلی از کانال عمومی @TatiliFars ---
 async function fetchClosureStatus() {
   try {
     const res = await fetch(`https://t.me/s/${CHANNEL_USERNAME}`, {
@@ -207,14 +199,13 @@ async function fetchClosureStatus() {
   }
 }
 
-// --- لایه ۱۰: دریافت و کش هوشمند هواشناسی + شاخص آلودگی هوا ---
-async function getWeatherAndAqiPayload(env) {
-  if (env.BOT_KV) {
+async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
+  if (!forceRefresh && env.BOT_KV) {
     try {
       const cached = await env.BOT_KV.get("miniapp_data_v2");
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Date.now() - parsed.ts < 8 * 60 * 1000) return parsed.data;
+        if (Date.now() - parsed.ts < 5 * 60 * 1000) return parsed.data;
       }
     } catch {}
   }
@@ -332,7 +323,7 @@ async function getWeatherAndAqiPayload(env) {
   if (env.BOT_KV) {
     try {
       await env.BOT_KV.put("miniapp_data_v2", JSON.stringify({ ts: Date.now(), data: payload }), {
-        expirationTtl: 900,
+        expirationTtl: 1800,
       });
     } catch {}
   }
@@ -340,7 +331,6 @@ async function getWeatherAndAqiPayload(env) {
   return payload;
 }
 
-// --- رابط گرافیکی شیشه‌ای مینی‌اپ با پس‌زمینه زنده تمام حالت‌های آب‌وهوایی ---
 function renderMiniAppHtml(pageToken) {
   return `<!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -761,16 +751,117 @@ setInterval(loadAllData, 5 * 60 * 1000);
 </html>`;
 }
 
-// --- مدیریت ربات تلگرام مینی‌اپ + لایه ۷ و ۸ (ضداسپم و خروج خودکار از گروه‌های غریبه) ---
 async function handleBotUpdate(env, update, appUrl) {
   const cfg = getConfig(env);
   if (!cfg.BOT_TOKEN) return;
 
-  // لایه ۸: جلوگیری از افزودن ربات به گروه‌ها یا کانال‌های ناشناس
   if (update.my_chat_member) {
     const mcm = update.my_chat_member;
     const chat = mcm.chat;
     const st = mcm.new_chat_member?.status;
     if (chat && ["member", "administrator"].includes(st)) {
       await tg(cfg.BOT_TOKEN, "leaveChat", { chat_id: chat.id });
-      
+      if (cfg.ADMIN_ID) {
+        await tg(cfg.BOT_TOKEN, "sendMessage", {
+          chat_id: cfg.ADMIN_ID,
+          text: `🚨 [حفاظت امنیتی مینی‌اپ]\nربات به چت ناشناس «${chat.title || chat.id}» اضافه شد و بلافاصله خارج شد.`,
+        });
+      }
+    }
+    return;
+  }
+
+  const msg = update.message;
+  if (!msg || !msg.chat || msg.chat.type !== "private") return;
+
+  const uid = String(msg.from?.id || msg.chat.id);
+  if (!(await checkRateLimit(env, `tg:${uid}`, 10))) return;
+
+  const text = (msg.text || "").trim();
+  if (text.startsWith("/start") || text === "/app" || text === "/hava") {
+    await tg(cfg.BOT_TOKEN, "sendMessage", {
+      chat_id: msg.chat.id,
+      text: "🌤 <b>هواشناسی زنده و وضعیت تعطیلی مدارس فارس</b>\n\nبرای مشاهده وضعیت لحظه‌ای هوای شهرهای فارس (با انیمیشن زنده باران، برف، ابر و آفتاب) و آخرین اطلاعیه تعطیلی مدارس، روی دکمه زیر بزن:",
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "🌤 باز کردن اپلیکیشن هواشناسی و تعطیلی", web_app: { url: appUrl } }],
+          [{ text: "📢 عضویت در کانال تعطیلی فارس", url: "https://t.me/TatiliFars" }],
+        ],
+      },
+    });
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const cfg = getConfig(env);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "0.0.0.0";
+
+    if (request.method !== "GET" && request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: securityHeaders() });
+    }
+
+    if (request.method === "GET") {
+      if (!(await checkRateLimit(env, `ip:${clientIp}`, 35))) {
+        return new Response("Too Many Requests", { status: 429, headers: securityHeaders() });
+      }
+
+      if (url.pathname === "/api/data") {
+        const pageTok = request.headers.get("X-Page-Token") || "";
+        const initData = request.headers.get("X-Tg-Init-Data") || "";
+        const validPage = await verifyPageToken(cfg.WEBHOOK_SECRET, clientIp, pageTok);
+        const tgCheck = initData ? await verifyTelegramInitData(initData, cfg.BOT_TOKEN) : { valid: false };
+
+        if (!validPage && !tgCheck.valid) {
+          return new Response(JSON.stringify({ error: "Forbidden" }), {
+            status: 403,
+            headers: securityHeaders({ "Content-Type": "application/json; charset=utf-8" }),
+          });
+        }
+
+        const data = await getWeatherAndAqiPayload(env);
+        return new Response(JSON.stringify(data), {
+          headers: securityHeaders({
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "private, max-age=120",
+          }),
+        });
+      }
+
+      const pageToken = await createPageToken(cfg.WEBHOOK_SECRET, clientIp);
+      return new Response(renderMiniAppHtml(pageToken), {
+        headers: securityHeaders({ "Content-Type": "text/html; charset=utf-8" }),
+      });
+    }
+
+    if (request.method === "POST") {
+      const cl = Number(request.headers.get("content-length") || "0");
+      if (cl > 15360) {
+        return new Response("Payload Too Large", { status: 413, headers: securityHeaders() });
+      }
+
+      const headerToken = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+      if (!cfg.WEBHOOK_SECRET || !timingSafeEqual(headerToken, cfg.WEBHOOK_SECRET)) {
+        return new Response("Unauthorized", { status: 403, headers: securityHeaders() });
+      }
+
+      let update;
+      try {
+        update = await request.json();
+      } catch {
+        return new Response("Bad Request", { status: 400, headers: securityHeaders() });
+      }
+
+      ctx.waitUntil(handleBotUpdate(env, update, `${url.origin}/`).catch((e) => console.error(e)));
+      return new Response("OK", { headers: securityHeaders() });
+    }
+
+    return new Response("OK", { headers: securityHeaders() });
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(getWeatherAndAqiPayload(env, { forceRefresh: true }).catch((e) => console.error(e)));
+  },
+};
