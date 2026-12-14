@@ -150,7 +150,7 @@ async function fetchLiveMetarMap() {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/3.0" },
+        headers: { "User-Agent": "TatiliFarsWeather/3.1" },
         signal: AbortSignal.timeout(2200),
       }
     );
@@ -369,7 +369,6 @@ body{
   transition:color 0.25s ease;
 }
 
-/* تم‌های آسمان زنده */
 body.theme-clear-day{--bg1:#1150ab;--bg2:#2f80e0;--bg3:#6db5f5}
 body.theme-clear-night{--bg1:#050a18;--bg2:#0e1b3d;--bg3:#1c3163}
 body.theme-partly-day{--bg1:#225899;--bg2:#4c87c4;--bg3:#86b3de}
@@ -381,7 +380,6 @@ body.theme-snow{--bg1:#334d68;--bg2:#597a99;--bg3:#8cabca}
 body.theme-fog{--bg1:#434d57;--bg2:#64707d;--bg3:#8c98a3}
 body.theme-dust{--bg1:#5e472d;--bg2:#876742;--bg3:#b09068}
 
-/* حالت شب (مشکی OLED) */
 body.mode-dark{
   --bg1:#05070a;--bg2:#0c1017;--bg3:#121822;
   --card-bg:linear-gradient(155deg,rgba(255,255,255,0.08) 0%,rgba(255,255,255,0.03) 100%);
@@ -393,7 +391,6 @@ body.mode-dark{
   --pop:#7dd3fc;--divider:rgba(255,255,255,0.08);
 }
 
-/* حالت روز (سفید تمیز) */
 body.mode-light{
   --bg1:#f1f5f9;--bg2:#f8fafc;--bg3:#ffffff;
   --card-bg:linear-gradient(155deg,rgba(255,255,255,0.95) 0%,rgba(241,245,249,0.9) 100%);
@@ -450,7 +447,6 @@ body.mode-light #sky-canvas{opacity:0.45}
 .cond-line{font-size:16px;font-weight:700}
 .minmax-line{font-size:12.5px;color:var(--muted);margin-top:3px}
 
-/* شیشه گرادیانتی فوق‌سبک بدون blur سنگین GPU */
 .card{
   position:relative;overflow:hidden;
   background:var(--card-bg);
@@ -510,10 +506,14 @@ body.mode-light #sky-canvas{opacity:0.45}
 }
 .footer-btns{display:flex;align-items:center;gap:6px}
 .mini-btn{
-  display:inline-flex;align-items:center;gap:4px;
+  display:inline-flex;align-items:center;gap:5px;
   background:transparent;border:1px solid var(--card-border);
   color:var(--muted);padding:5px 10px;border-radius:999px;
   font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
+}
+.safe-dot{
+  width:6px;height:6px;border-radius:50%;background:#10b981;
+  box-shadow:0 0 6px #10b981;display:inline-block;
 }
 .ch-btn{
   display:inline-flex;align-items:center;gap:5px;
@@ -523,23 +523,31 @@ body.mode-light #sky-canvas{opacity:0.45}
 }
 .copyright{
   text-align:center;font-size:10.5px;color:var(--muted);
-  opacity:0.78;padding-top:4px;line-height:1.6;
+  opacity:0.8;padding-top:4px;line-height:1.6;
 }
 .ui-ico{width:14px;height:14px;flex-shrink:0}
 
-/* پنجره حریم خصوصی */
+/* پنجره حریم خصوصی با انیمیشن سبک */
 .modal-bg{
   position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.62);
   display:none;align-items:center;justify-content:center;padding:18px;
 }
-.modal-bg.open{display:flex}
+.modal-bg.open{display:flex;animation:fadeBg 0.2s ease}
+@keyframes fadeBg{from{opacity:0}to{opacity:1}}
 .modal-box{
   width:100%;max-width:400px;background:#0f172a;color:#f8fafc;
-  border:1px solid rgba(255,255,255,0.15);border-radius:22px;padding:18px;
+  border:1px solid rgba(255,255,255,0.16);border-radius:22px;padding:18px;
   box-shadow:0 20px 45px rgba(0,0,0,0.45);
+  animation:modalPop 0.24s cubic-bezier(0.22,1,0.36,1);
 }
+@keyframes modalPop{from{opacity:0;transform:scale(0.93)}to{opacity:1;transform:scale(1)}}
 body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,0.12)}
-.modal-title{font-size:15px;font-weight:800;margin-bottom:10px;display:flex;align-items:center;gap:6px}
+.modal-title{font-size:15px;font-weight:800;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.shield-badge{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:28px;height:28px;border-radius:50%;
+  background:rgba(16,185,129,0.16);color:#10b981;font-size:14px;
+}
 .modal-list{list-style:none;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.75;opacity:0.92}
 .modal-close{
   margin-top:14px;width:100%;padding:9px;border-radius:12px;border:none;
@@ -594,14 +602,14 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
       <div class="city-title" id="city-name">شیراز</div>
       <div class="date-sub" id="date-sub">...</div>
       <div class="hero-temp-wrap">
-        <div id="hero-icon-box"></div>
+        <div id="hero-icon-box" class="weather-surface"></div>
         <div class="temp-main" id="temp-main">--°</div>
       </div>
       <div class="cond-line" id="cond-line">در حال دریافت...</div>
       <div class="minmax-line" id="minmax-line">بیشینه --° • کمینه --°</div>
     </div>
 
-    <div class="card">
+    <div class="card weather-surface">
       <div class="card-head">
         <span class="head-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -617,7 +625,7 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
       <div class="hourly-row" id="hourly-row"></div>
     </div>
 
-    <div class="card">
+    <div class="card weather-surface">
       <div class="card-head">
         <span class="head-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
@@ -629,7 +637,7 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
     </div>
 
     <div class="metrics">
-      <div class="m-box">
+      <div class="m-box weather-surface">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
           شاخص آلودگی (AQI)
@@ -637,7 +645,7 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
         <div class="m-val" id="m-aqi">--</div>
         <div class="m-sub" id="m-aqi-sub">در حال بررسی</div>
       </div>
-      <div class="m-box">
+      <div class="m-box weather-surface">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
           دمای حسی
@@ -645,7 +653,7 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
         <div class="m-val" id="m-feels">--°</div>
         <div class="m-sub">حس واقعی دما</div>
       </div>
-      <div class="m-box">
+      <div class="m-box weather-surface">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
           رطوبت هوا
@@ -653,7 +661,7 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
         <div class="m-val" id="m-hum">--٪</div>
         <div class="m-sub">رطوبت نسبی</div>
       </div>
-      <div class="m-box">
+      <div class="m-box weather-surface">
         <div class="m-lbl">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2"/></svg>
           سرعت باد
@@ -666,28 +674,28 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
 
   <div class="footer-bar">
     <div class="footer-btns">
-      <button class="mini-btn" id="privacy-btn" type="button">🔒 حریم خصوصی</button>
+      <button class="mini-btn" id="privacy-btn" type="button"><span class="safe-dot"></span> حریم خصوصی</button>
       <button class="mini-btn" id="share-btn" type="button"><span id="share-lbl">اشتراک</span></button>
     </div>
     <a class="ch-btn" id="ch-link" href="https://t.me/TatiliFars" target="_blank">کانال تعطیلی فارس</a>
   </div>
 
   <div class="copyright">
-    © تمامی حقوق این مینی‌اپ محفوظ و متعلق به <b>پارسا جوجو</b> است.
+    © All rights reserved by <b>Parsa Juju</b>
   </div>
 </div>
 
-<!-- پنجره قوانین حریم خصوصی و امنیت -->
+<!-- پنجره قوانین حریم خصوصی (بار اول خودکار باز می‌شود) -->
 <div class="modal-bg" id="privacy-modal">
   <div class="modal-box">
-    <div class="modal-title">🔒 حریم خصوصی و امنیت داده‌ها</div>
+    <div class="modal-title"><span class="shield-badge">🔒</span> حریم خصوصی و امنیت داده‌ها</div>
     <ul class="modal-list">
       <li>• این مینی‌اپ هیچ‌گونه دسترسی به <b>دوربین، میکروفون، مخاطبین، پیام‌ها یا موقعیت مکانی دقیق (GPS)</b> شما ندارد و هیچ صدا یا تصویری ضبط نمی‌کند.</li>
       <li>• هیچ اطلاعات شخصی یا هویتی از کاربران روی سرور ذخیره نمی‌شود.</li>
       <li>• نام شهر انتخابی و تم نمایش (شب/روز) فقط روی حافظه گوشی خودتان نگهداری می‌شود.</li>
       <li>• تمامی ارتباطات به صورت رمزنگاری‌شده (HTTPS) انجام می‌گیرد.</li>
     </ul>
-    <button class="modal-close" id="privacy-close" type="button">متوجه شدم</button>
+    <button class="modal-close" id="privacy-close" type="button">متوجه شدم و ادامه</button>
   </div>
 </div>
 
@@ -711,7 +719,7 @@ initHostApp();
 
 let appData = INITIAL_DATA;
 let selectedCityId = localStorage.getItem("tf_city") || "shiraz";
-let displayMode = localStorage.getItem("tf_mode") || "sky"; // sky | dark | light
+let displayMode = localStorage.getItem("tf_mode") || "sky";
 let displayedTemp = null;
 let tempAnimId = null;
 
@@ -803,22 +811,41 @@ function animateTemp(target) {
   tempAnimId = requestAnimationFrame(step);
 }
 
-/* --- موتور انیمیشن قفل‌شده روی ۳۰ فریم (فوق‌سبک و بدون لگ) --- */
+/* --- موتور انیمیشن ۳۰ فریم با پاشش سبک باران روی کارت‌ها و آیکون --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d", { alpha: true });
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
-let particles = [], stars = [], flashAlpha = 0;
-let lastFrame = 0, rafId = null;
+let particles = [], splashes = [], stars = [], flashAlpha = 0;
+let surfaces = [];
+let lastFrame = 0, rafId = null, scrollTimer = null;
+
+function updateSurfaces() {
+  const els = document.querySelectorAll(".weather-surface");
+  const list = [];
+  for (let i = 0; i < els.length; i++) {
+    const r = els[i].getBoundingClientRect();
+    if (r.width > 0 && r.bottom > 0 && r.top < H) {
+      list.push({ left: r.left + 8, right: r.right - 8, top: r.top });
+    }
+  }
+  surfaces = list;
+}
 
 function resizeCanvas() {
   W = canvas.width = window.innerWidth;
   H = canvas.height = window.innerHeight;
+  updateSurfaces();
 }
 window.addEventListener("resize", resizeCanvas);
+window.addEventListener("scroll", () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(updateSurfaces, 120);
+}, { passive: true });
 resizeCanvas();
 
 function initParticles() {
-  particles = []; stars = [];
+  particles = []; splashes = []; stars = [];
+  updateSurfaces();
   if (!currentIsDay && (currentScene === "clear" || currentScene === "partly")) {
     for (let i = 0; i < 32; i++) {
       stars.push({
@@ -829,7 +856,7 @@ function initParticles() {
     }
   }
   if (currentScene === "rain" || currentScene === "storm") {
-    const drops = currentScene === "storm" ? 54 : 38;
+    const drops = currentScene === "storm" ? 52 : 38;
     for (let i = 0; i < drops; i++) {
       const near = i % 2 === 0;
       particles.push({
@@ -864,7 +891,7 @@ function setScene(scene, isDay) {
 
 function animateSky(now) {
   rafId = requestAnimationFrame(animateSky);
-  if (now - lastFrame < 32) return; // قفل روی ~۳۰ فریم برای روانی کامل
+  if (now - lastFrame < 32) return;
   const dt = Math.min((now - lastFrame) / 1000, 0.06);
   lastFrame = now;
   ctx.clearRect(0, 0, W, H);
@@ -881,19 +908,50 @@ function animateSky(now) {
 
   if (currentScene === "rain" || currentScene === "storm") {
     const isLight = displayMode === "light";
-    ctx.strokeStyle = isLight ? "rgba(2,132,199,0.35)" : "rgba(215,238,255,0.48)";
+    ctx.strokeStyle = isLight ? "rgba(2,132,199,0.35)" : "rgba(215,238,255,0.5)";
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
+      const prevY = p.y;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      if (p.y > H) { p.y = -20; p.x = Math.random() * (W + 40); }
-      if (p.x < 0) p.x += W;
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + p.vx * 0.022, p.y + p.len);
+
+      let hit = false;
+      if (p.near && splashes.length < 22) {
+        for (let j = 0; j < surfaces.length; j++) {
+          const s = surfaces[j];
+          if (p.x >= s.left && p.x <= s.right && prevY <= s.top && p.y >= s.top) {
+            hit = true;
+            splashes.push({ x: p.x, y: s.top, vx: -26, vy: -46, life: 0.22 });
+            splashes.push({ x: p.x, y: s.top, vx: 24, vy: -40, life: 0.22 });
+            break;
+          }
+        }
+      }
+
+      if (hit || p.y > H) {
+        p.y = -20; p.x = Math.random() * (W + 40);
+      } else {
+        if (p.x < 0) p.x += W;
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + p.vx * 0.022, p.y + p.len);
+      }
     }
     ctx.stroke();
+
+    if (splashes.length) {
+      ctx.fillStyle = isLight ? "rgba(2,132,199,0.45)" : "rgba(230,248,255,0.75)";
+      for (let i = splashes.length - 1; i >= 0; i--) {
+        const sp = splashes[i];
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vy += 260 * dt;
+        sp.life -= dt;
+        if (sp.life <= 0) splashes.splice(i, 1);
+        else { ctx.beginPath(); ctx.arc(sp.x, sp.y, 1.2, 0, Math.PI * 2); ctx.fill(); }
+      }
+    }
 
     if (currentScene === "storm" && !isLight) {
       if (Math.random() < 0.35 * dt) flashAlpha = 0.38;
@@ -974,6 +1032,8 @@ function renderCity(cityId, animateSwitch = false) {
       '<span class="d-pop">' + (d.p >= 15 ? d.p + "٪" : "") + '</span></div>' +
       '<div class="d-temps"><span style="opacity:0.75">' + d.min + '°</span><div class="bar-wrap"><div class="bar-fill"></div></div><span>' + d.max + '°</span></div></div>';
   }).join("");
+
+  setTimeout(updateSurfaces, 80);
 }
 
 function buildCityBar() {
@@ -1030,10 +1090,21 @@ document.getElementById("share-btn").addEventListener("click", async () => {
   } catch {}
 });
 
+/* پاپ‌آپ حریم خصوصی: بار اول خودکار باز می‌شود و پس از تایید دیگر نمایش داده نمی‌شود */
 const pModal = document.getElementById("privacy-modal");
+function closePrivacy() {
+  pModal.classList.remove("open");
+  try { localStorage.setItem("tf_privacy_seen", "1"); } catch {}
+}
 document.getElementById("privacy-btn").addEventListener("click", () => pModal.classList.add("open"));
-document.getElementById("privacy-close").addEventListener("click", () => pModal.classList.remove("open"));
-pModal.addEventListener("click", (e) => { if (e.target === pModal) pModal.classList.remove("open"); });
+document.getElementById("privacy-close").addEventListener("click", closePrivacy);
+pModal.addEventListener("click", (e) => { if (e.target === pModal) closePrivacy(); });
+
+try {
+  if (!localStorage.getItem("tf_privacy_seen")) {
+    setTimeout(() => pModal.classList.add("open"), 450);
+  }
+} catch {}
 
 if (appData && Array.isArray(appData.cities)) {
   try { localStorage.setItem("tf_cache", JSON.stringify(appData)); } catch {}
@@ -1089,7 +1160,7 @@ async function handleBotUpdate(env, update, appUrl) {
         "🔒 <b>تضمین حریم خصوصی و امنیت شما:</b>\n" +
         "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
         "• هیچ صدا، تصویر یا اطلاعات شخصی از شما ضبط و ذخیره نمی‌شود.\n\n" +
-        "© طراحی و توسعه توسط <b>پارسا جوجو</b>",
+        "© Developed by <b>Parsa Juju</b>",
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
@@ -1121,7 +1192,7 @@ async function handleBaleUpdate(env, update, appUrl) {
         "🔒 تضمین حریم خصوصی و امنیت شما:\n" +
         "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
         "• هیچ صدا، تصویر یا اطلاعات شخصی از شما ضبط و ذخیره نمی‌شود.\n\n" +
-        "© طراحی و توسعه توسط پارسا جوجو",
+        "© Developed by Parsa Juju",
       reply_markup: {
         inline_keyboard: [
           [{ text: "🌤 باز کردن اپلیکیشن هواشناسی", web_app: { url: appUrl } }],
