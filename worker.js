@@ -440,7 +440,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 
 .footer-bar{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);padding:4px 4px 0}
 .ch-btn{background:rgba(255,255,255,0.22);border:1px solid rgba(255,255,255,0.32);color:#fff;text-decoration:none;padding:8px 16px;border-radius:999px;font-weight:700;font-size:12.5px}
-.sim-bar{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+.sim-bar{display:none;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:4px}
 .sim-btn{background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.85);font-family:inherit;font-size:11px;padding:5px 10px;border-radius:999px;cursor:pointer}
 </style>
 </head>
@@ -511,7 +511,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
     <a class="ch-btn" href="https://t.me/TatiliFars" target="_blank">📢 ورود به کانال تعطیلی فارس</a>
   </div>
 
-  <div class="sim-bar" title="تست زنده انیمیشن‌های آب‌وهوایی">
+  <div class="sim-bar" id="admin-sim-bar" title="پنل تست ویژه ادمین">
     <button class="sim-btn" onclick="setScene('clear',1)">☀️ آفتابی</button>
     <button class="sim-btn" onclick="setScene('clear',0)">🌙 شب صاف</button>
     <button class="sim-btn" onclick="setScene('cloudy',1)">☁️ ابری</button>
@@ -721,6 +721,10 @@ async function loadAllData() {
     if (!res.ok) throw new Error("خطای امنیتی " + res.status);
     appData = await res.json();
 
+    if (appData.isAdmin) {
+      document.getElementById("admin-sim-bar").style.display = "flex";
+    }
+
     const bar = document.getElementById("city-bar");
     bar.innerHTML = "";
     appData.cities.forEach((c) => {
@@ -821,8 +825,12 @@ export default {
           });
         }
 
+        const isAdmin = Boolean(
+          tgCheck.valid && tgCheck.user && cfg.ADMIN_ID && String(tgCheck.user.id) === cfg.ADMIN_ID
+        );
+
         const data = await getWeatherAndAqiPayload(env);
-        return new Response(JSON.stringify(data), {
+        return new Response(JSON.stringify({ ...data, isAdmin }), {
           headers: securityHeaders({
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "private, max-age=120",
