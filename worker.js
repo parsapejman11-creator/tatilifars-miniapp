@@ -30,18 +30,18 @@ async function hmacSha256Raw(keyData, message) {
   return await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message));
 }
 
-async function createPageToken(secret, ip) {
-  const exp = Date.now() + 10 * 60 * 1000;
-  const sig = bufToHex(await hmacSha256Raw(secret, `${ip}:${exp}`)).slice(0, 32);
+async function createPageToken(secret) {
+  const exp = Date.now() + 30 * 60 * 1000;
+  const sig = bufToHex(await hmacSha256Raw(secret, `miniapp:${exp}`)).slice(0, 32);
   return `${exp}.${sig}`;
 }
 
-async function verifyPageToken(secret, ip, token) {
+async function verifyPageToken(secret, token) {
   if (!token || !token.includes(".")) return false;
   const [expStr, sig] = token.split(".");
   const exp = Number(expStr);
   if (!exp || Date.now() > exp) return false;
-  const expected = bufToHex(await hmacSha256Raw(secret, `${ip}:${exp}`)).slice(0, 32);
+  const expected = bufToHex(await hmacSha256Raw(secret, `miniapp:${exp}`)).slice(0, 32);
   return timingSafeEqual(sig, expected);
 }
 
@@ -72,7 +72,7 @@ async function verifyTelegramInitData(initData, botToken) {
   }
 }
 
-async function checkRateLimit(env, key, maxPerMin = 30) {
+async function checkRateLimit(env, key, maxPerMin = 35) {
   const now = Date.now();
   if (env.BOT_KV) {
     try {
@@ -100,12 +100,12 @@ function securityHeaders(extra = {}) {
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Content-Security-Policy":
-      "default-src 'self' https://telegram.org https://fonts.googleapis.com https://fonts.gstatic.com; " +
-      "script-src 'self' 'unsafe-inline' https://telegram.org; " +
+      "default-src 'self' https://telegram.org https://tapi.bale.ai https://fonts.googleapis.com https://fonts.gstatic.com; " +
+      "script-src 'self' 'unsafe-inline' https://telegram.org https://tapi.bale.ai; " +
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
       "font-src https://fonts.gstatic.com; " +
       "connect-src 'self'; " +
-      "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org;",
+      "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org https://web.bale.ai https://*.bale.ai https://*.ble.ir;",
     ...extra,
   };
 }
@@ -125,6 +125,7 @@ function decodeHtmlEntities(str) {
 function getConfig(env) {
   return {
     BOT_TOKEN: env.BOT_TOKEN || "",
+    BALE_TOKEN: env.BALE_TOKEN || "",
     ADMIN_ID: String(env.ADMIN_ID || ""),
     WEBHOOK_SECRET: String(env.WEBHOOK_SECRET || env.BOT_TOKEN || ""),
   };
@@ -143,7 +144,19 @@ async function tg(token, method, body) {
   }
 }
 
-/* دریافت وضعیت واقعی سنسورهای فرودگاه‌های فارس (METAR) */
+async function baleApi(token, method, body) {
+  try {
+    const res = await fetch(`https://tapi.bale.ai/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return await res.json();
+  } catch {
+    return { ok: false };
+  }
+}
+
 async function fetchLiveMetarMap() {
   const map = {};
   try {
@@ -303,7 +316,6 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
       });
     }
 
-    // تشخیص هوشمند بارش لحظه‌ای: ترکیب سنسور فرودگاه + میلی‌متر بارش + احتمال بارش ساعت جاری
     let liveCode = cur.weather_code ?? 0;
     const curRain = (cur.rain ?? 0) + (cur.showers ?? 0) + (cur.precipitation ?? 0);
     const curSnow = cur.snowfall ?? 0;
@@ -320,7 +332,6 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
       liveCode = 51;
     }
 
-    // اصلاح کد ساعت اول (اکنون) هماهنگ با وضعیت زنده
     if (nextHours[0]) {
       nextHours[0].code = liveCode;
     }
@@ -405,6 +416,7 @@ function renderMiniAppHtml(pageToken) {
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
 <title>هواشناسی و وضعیت مدارس فارس</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://tapi.bale.ai/js/bale-web-app.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -648,7 +660,7 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 
   <div class="footer-bar">
     <span>@TatiliFars</span>
-    <a class="ch-btn" href="https://t.me/TatiliFars" target="_blank">
+    <a class="ch-btn" id="ch-link" href="https://t.me/TatiliFars" target="_blank">
       <svg class="ui-ico" viewBox="0 0 24 24" fill="currentColor"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
       ورود به کانال تعطیلی فارس
     </a>
@@ -658,7 +670,14 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 <script>
 const PAGE_TOKEN = ${JSON.stringify(pageToken)};
 const tgApp = window.Telegram?.WebApp;
+const baleApp = window.Bale?.WebApp;
 if (tgApp) { tgApp.ready(); tgApp.expand(); }
+if (baleApp) {
+  baleApp.ready();
+  baleApp.expand();
+  const chLink = document.getElementById("ch-link");
+  if (chLink) chLink.href = "https://ble.ir/TatiliFars";
+}
 
 let appData = null;
 let selectedCityId = "shiraz";
@@ -986,7 +1005,7 @@ async function loadAllData() {
     const res = await fetch("/api/data", {
       headers: {
         "X-Page-Token": PAGE_TOKEN,
-        "X-Tg-Init-Data": tgApp?.initData || "",
+        "X-Tg-Init-Data": tgApp?.initData || baleApp?.initData || "",
       },
     });
     if (!res.ok) throw new Error("خطای امنیتی " + res.status);
@@ -1064,6 +1083,31 @@ async function handleBotUpdate(env, update, appUrl) {
   }
 }
 
+async function handleBaleUpdate(env, update, appUrl) {
+  const cfg = getConfig(env);
+  if (!cfg.BALE_TOKEN) return;
+
+  const msg = update.message;
+  if (!msg || !msg.chat || msg.chat.type !== "private") return;
+
+  const uid = String(msg.from?.id || msg.chat.id);
+  if (!(await checkRateLimit(env, `bale:${uid}`, 10))) return;
+
+  const text = (msg.text || "").trim();
+  if (text.startsWith("/start") || text === "/app" || text === "/hava") {
+    await baleApi(cfg.BALE_TOKEN, "sendMessage", {
+      chat_id: msg.chat.id,
+      text: "🌤 هواشناسی زنده و وضعیت تعطیلی مدارس فارس\n\nبرای مشاهده وضعیت لحظه‌ای هوای شهرهای فارس و آخرین اطلاعیه تعطیلی مدارس، روی دکمه زیر بزنید:",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "🌤 باز کردن اپلیکیشن هواشناسی و تعطیلی", web_app: { url: appUrl } }],
+          [{ text: "📢 عضویت در کانال تعطیلی فارس", url: "https://ble.ir/TatiliFars" }],
+        ],
+      },
+    });
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -1082,7 +1126,7 @@ export default {
       if (url.pathname === "/api/data") {
         const pageTok = request.headers.get("X-Page-Token") || "";
         const initData = request.headers.get("X-Tg-Init-Data") || "";
-        const validPage = await verifyPageToken(cfg.WEBHOOK_SECRET, clientIp, pageTok);
+        const validPage = await verifyPageToken(cfg.WEBHOOK_SECRET, pageTok);
         const tgCheck = initData ? await verifyTelegramInitData(initData, cfg.BOT_TOKEN) : { valid: false };
 
         if (!validPage && !tgCheck.valid) {
@@ -1101,7 +1145,7 @@ export default {
         });
       }
 
-      const pageToken = await createPageToken(cfg.WEBHOOK_SECRET, clientIp);
+      const pageToken = await createPageToken(cfg.WEBHOOK_SECRET);
       return new Response(renderMiniAppHtml(pageToken), {
         headers: securityHeaders({ "Content-Type": "text/html; charset=utf-8" }),
       });
@@ -1113,6 +1157,19 @@ export default {
         return new Response("Payload Too Large", { status: 413, headers: securityHeaders() });
       }
 
+      // مسیر وب‌هوک بازوی بله
+      if (url.pathname === "/bale") {
+        let update;
+        try {
+          update = await request.json();
+        } catch {
+          return new Response("Bad Request", { status: 400, headers: securityHeaders() });
+        }
+        ctx.waitUntil(handleBaleUpdate(env, update, `${url.origin}/`).catch((e) => console.error(e)));
+        return new Response("OK", { headers: securityHeaders() });
+      }
+
+      // مسیر وب‌هوک ربات تلگرام
       const headerToken = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
       if (!cfg.WEBHOOK_SECRET || !timingSafeEqual(headerToken, cfg.WEBHOOK_SECRET)) {
         return new Response("Unauthorized", { status: 403, headers: securityHeaders() });
