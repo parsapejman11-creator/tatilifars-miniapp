@@ -4,7 +4,3 @@ compatibility_date = "2025-01-01"
 
 [triggers]
 crons = ["*/5 * * * *"]
-
-[[kv_namespaces]]
-binding = "BOT_KV"
-id = "PASTE_YOUR_KV_ID_HERE"
