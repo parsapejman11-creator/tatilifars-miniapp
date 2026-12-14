@@ -1,13 +1,13 @@
 const CITIES = [
-  { id: "shiraz", name: "شیراز", lat: 29.5918, lon: 52.5837 },
-  { id: "sepidan", name: "سپیدان", lat: 30.2606, lon: 51.9839 },
-  { id: "marvdasht", name: "مرودشت", lat: 29.8742, lon: 52.8025 },
-  { id: "fasa", name: "فسا", lat: 28.9383, lon: 53.6482 },
-  { id: "jahrom", name: "جهرم", lat: 28.5, lon: 53.5605 },
-  { id: "kazerun", name: "کازرون", lat: 29.6195, lon: 51.6541 },
-  { id: "abadeh", name: "آباده", lat: 31.1608, lon: 52.6506 },
-  { id: "darab", name: "داراب", lat: 28.7519, lon: 54.5444 },
-  { id: "lar", name: "لار", lat: 27.6835, lon: 54.3414 },
+  { id: "shiraz", name: "شیراز", lat: 29.5918, lon: 52.5837, icao: "OISS" },
+  { id: "sepidan", name: "سپیدان", lat: 30.2606, lon: 51.9839, icao: "OISS" },
+  { id: "marvdasht", name: "مرودشت", lat: 29.8742, lon: 52.8025, icao: "OISS" },
+  { id: "fasa", name: "فسا", lat: 28.9383, lon: 53.6482, icao: "OISF" },
+  { id: "jahrom", name: "جهرم", lat: 28.5, lon: 53.5605, icao: "OISJ" },
+  { id: "kazerun", name: "کازرون", lat: 29.6195, lon: 51.6541, icao: "OISS" },
+  { id: "abadeh", name: "آباده", lat: 31.1608, lon: 52.6506, icao: "OISA" },
+  { id: "darab", name: "داراب", lat: 28.7519, lon: 54.5444, icao: "OISD" },
+  { id: "lar", name: "لار", lat: 27.6835, lon: 54.3414, icao: "OISL" },
 ];
 
 const CHANNEL_USERNAME = "TatiliFars";
@@ -143,6 +143,37 @@ async function tg(token, method, body) {
   }
 }
 
+/* دریافت وضعیت واقعی سنسورهای فرودگاه‌های فارس (METAR) */
+async function fetchLiveMetarMap() {
+  const map = {};
+  try {
+    const res = await fetch(
+      "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL&format=json",
+      { headers: { "User-Agent": "TatiliFarsWeather/1.0" } }
+    );
+    if (!res.ok) return map;
+    const list = await res.json();
+    if (!Array.isArray(list)) return map;
+    for (const item of list) {
+      const id = item.icaoId;
+      const wx = String(item.wxString || "");
+      const raw = String(item.rawOb || "");
+      let overrideCode = null;
+      if (/TS/.test(wx) || /\bTS/.test(raw)) overrideCode = 95;
+      else if (/SN/.test(wx) || /\b(-|\+)?SN/.test(raw)) overrideCode = 71;
+      else if (/DZ/.test(wx) || /\b(-|\+)?DZ/.test(raw)) overrideCode = 51;
+      else if (/RA|SH/.test(wx) || /\b(-|\+)?(SH)?RA/.test(raw)) overrideCode = 61;
+      else if (/FG|BR/.test(wx) || /\b(FG|BR)\b/.test(raw)) overrideCode = 45;
+      else if (/DU|SA|HZ/.test(wx) || /\b(DU|SA|HZ)\b/.test(raw)) overrideCode = 48;
+      map[id] = {
+        temp: typeof item.temp === "number" ? Math.round(item.temp) : null,
+        overrideCode,
+      };
+    }
+  } catch {}
+  return map;
+}
+
 async function fetchClosureStatus() {
   try {
     const res = await fetch(`https://t.me/s/${CHANNEL_USERNAME}`, {
@@ -204,10 +235,10 @@ async function fetchClosureStatus() {
 async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
   if (!forceRefresh && env.BOT_KV) {
     try {
-      const cached = await env.BOT_KV.get("miniapp_data_v3");
+      const cached = await env.BOT_KV.get("miniapp_data_v4");
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Date.now() - parsed.ts < 5 * 60 * 1000) return parsed.data;
+        if (Date.now() - parsed.ts < 3 * 60 * 1000) return parsed.data;
       }
     } catch {}
   }
@@ -215,14 +246,15 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
   const lats = CITIES.map((c) => c.lat).join(",");
   const lons = CITIES.map((c) => c.lon).join(",");
 
-  const [wRes, aRes, closure] = await Promise.all([
+  const [wRes, aRes, closure, metarMap] = await Promise.all([
     fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTehran&forecast_days=4`
+      `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTehran&forecast_days=4`
     ),
     fetch(
       `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lats}&longitude=${lons}&current=us_aqi,pm2_5,pm10&timezone=Asia%2FTehran`
     ),
     fetchClosureStatus(),
+    fetchLiveMetarMap(),
   ]);
 
   const wRaw = await wRes.json();
@@ -248,6 +280,7 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
     const cur = w.current || {};
     const daily = w.daily || {};
     const hourly = w.hourly || {};
+    const metar = metarMap[c.icao] || {};
 
     let startIdx = 0;
     if (Array.isArray(hourly.time)) {
@@ -257,13 +290,39 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
 
     const nextHours = [];
     for (let i = startIdx; i < Math.min(startIdx + 12, (hourly.time || []).length); i++) {
+      let hCode = hourly.weather_code?.[i] ?? 0;
+      const hPrecip = hourly.precipitation?.[i] ?? 0;
+      const hPop = hourly.precipitation_probability?.[i] ?? 0;
+      if (hCode <= 3 && (hPrecip > 0.05 || hPop >= 75)) hCode = 61;
       nextHours.push({
         time: (hourly.time[i] || "").slice(11, 16),
         temp: Math.round(hourly.temperature_2m?.[i] ?? 0),
-        code: hourly.weather_code?.[i] ?? 0,
-        pop: hourly.precipitation_probability?.[i] ?? 0,
+        code: hCode,
+        pop: hPop,
         isDay: hourly.is_day?.[i] ?? 1,
       });
+    }
+
+    // تشخیص هوشمند بارش لحظه‌ای: ترکیب سنسور فرودگاه + میلی‌متر بارش + احتمال بارش ساعت جاری
+    let liveCode = cur.weather_code ?? 0;
+    const curRain = (cur.rain ?? 0) + (cur.showers ?? 0) + (cur.precipitation ?? 0);
+    const curSnow = cur.snowfall ?? 0;
+    const nowPop = nextHours[0]?.pop ?? 0;
+    const nowHourlyPrecip = hourly.precipitation?.[startIdx] ?? 0;
+
+    if (metar.overrideCode !== null && metar.overrideCode !== undefined) {
+      liveCode = metar.overrideCode;
+    } else if (curSnow > 0) {
+      liveCode = 71;
+    } else if (curRain > 0 || nowHourlyPrecip > 0.05) {
+      liveCode = curRain >= 1.5 ? 63 : 51;
+    } else if (liveCode <= 3 && nowPop >= 70) {
+      liveCode = 51;
+    }
+
+    // اصلاح کد ساعت اول (اکنون) هماهنگ با وضعیت زنده
+    if (nextHours[0]) {
+      nextHours[0].code = liveCode;
     }
 
     const nextDays = [];
@@ -287,15 +346,20 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
       });
     }
 
+    const finalTemp =
+      c.id === "shiraz" && typeof metar.temp === "number"
+        ? metar.temp
+        : Math.round(cur.temperature_2m ?? 0);
+
     return {
       id: c.id,
       name: c.name,
-      temp: Math.round(cur.temperature_2m ?? 0),
-      feelsLike: Math.round(cur.apparent_temperature ?? cur.temperature_2m ?? 0),
+      temp: finalTemp,
+      feelsLike: Math.round(cur.apparent_temperature ?? finalTemp),
       humidity: Math.round(cur.relative_humidity_2m ?? 0),
       wind: Math.round(cur.wind_speed_10m ?? 0),
       isDay: cur.is_day ?? 1,
-      code: cur.weather_code ?? 0,
+      code: liveCode,
       min: Math.round(daily.temperature_2m_min?.[0] ?? 0),
       max: Math.round(daily.temperature_2m_max?.[0] ?? 0),
       aqi: Math.round(a.current?.us_aqi ?? 45),
@@ -324,7 +388,7 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
 
   if (env.BOT_KV) {
     try {
-      await env.BOT_KV.put("miniapp_data_v3", JSON.stringify({ ts: Date.now(), data: payload }), {
+      await env.BOT_KV.put("miniapp_data_v4", JSON.stringify({ ts: Date.now(), data: payload }), {
         expirationTtl: 1800,
       });
     } catch {}
@@ -404,7 +468,6 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 .cond-line{font-size:16.5px;font-weight:700}
 .minmax-line{font-size:13px;color:var(--muted);margin-top:4px}
 
-/* کارت شیشه‌ای با لبه بالایی برجسته برای نشستن برف و برخورد باران شبیه شیائومی */
 .card{
   background:var(--glass);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
   border:1px solid var(--glass-border);
@@ -468,7 +531,6 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 <div class="sun-glow"></div>
 <canvas id="sky-canvas"></canvas>
 
-<!-- تعریف گرادیانت‌های سه‌بعدی و شیشه‌ای برای آیکون‌های آب‌وهوا -->
 <svg width="0" height="0" style="position:absolute">
   <defs>
     <radialGradient id="g-sun" cx="35%" cy="35%" r="65%">
@@ -601,7 +663,6 @@ if (tgApp) { tgApp.ready(); tgApp.expand(); }
 let appData = null;
 let selectedCityId = "shiraz";
 
-/* --- آیکون‌های سه‌بعدی و شیشه‌ای چندحالته --- */
 function get3DWeatherSvg(type, cls) {
   const cloudBase = '<path d="M18 38h26a10 10 0 0 0 1.4-19.9A14 14 0 0 0 18.5 15 11.5 11.5 0 0 0 18 38z" fill="url(#g-cloud-light)"/>';
   const cloudDark = '<path d="M18 38h26a10 10 0 0 0 1.4-19.9A14 14 0 0 0 18.5 15 11.5 11.5 0 0 0 18 38z" fill="url(#g-cloud-dark)"/>';
@@ -648,7 +709,6 @@ function aqiInfo(aqi) {
   return "🟣 بسیار ناسالم و خطرناک";
 }
 
-/* --- موتور فیزیک سبک ۶۰fps با برخورد باران و نشستن برف روی کارت‌های شیشه‌ای (سبک شیائومی) --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d");
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
@@ -759,7 +819,6 @@ function animateSky(now) {
     ctx.beginPath(); ctx.arc(c.x, c.y, c.r * 1.6, 0, Math.PI * 2); ctx.fill();
   }
 
-  // باران با برخورد واقعی به لبه بالای کارت‌ها و پاشش ریز (Splash)
   if (currentScene === "rain" || currentScene === "storm") {
     ctx.strokeStyle = "rgba(215,238,255,0.52)";
     ctx.lineWidth = 1.35;
@@ -794,7 +853,6 @@ function animateSky(now) {
     }
     ctx.stroke();
 
-    // رسم پاشش قطرات روی لبه کارت‌ها
     ctx.fillStyle = "rgba(225,245,255,0.75)";
     for (let i = splashes.length - 1; i >= 0; i--) {
       const sp = splashes[i];
@@ -821,7 +879,6 @@ function animateSky(now) {
     }
   }
 
-  // برف با نشستن آرام روی لبه بالای کارت‌ها
   if (currentScene === "snow") {
     ctx.fillStyle = "rgba(255,255,255,0.86)";
     for (const p of particles) {
@@ -851,7 +908,6 @@ function animateSky(now) {
       }
     }
 
-    // دانه‌های برف نشسته روی لبه کارت‌ها
     for (let i = snowCaps.length - 1; i >= 0; i--) {
       const sc = snowCaps[i];
       sc.life -= dt;
@@ -960,7 +1016,7 @@ async function loadAllData() {
 }
 
 loadAllData();
-setInterval(loadAllData, 5 * 60 * 1000);
+setInterval(loadAllData, 3 * 60 * 1000);
 </script>
 </body>
 </html>`;
