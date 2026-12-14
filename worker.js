@@ -63,15 +63,13 @@ async function verifyTelegramInitData(initData, botToken) {
     const computedHash = bufToHex(await hmacSha256Raw(secretKey, dataCheckString));
     if (!timingSafeEqual(computedHash, hash)) return { valid: false };
 
-    let user = null;
-    try { user = JSON.parse(params.get("user") || "null"); } catch {}
-    return { valid: true, user };
+    return { valid: true };
   } catch {
     return { valid: false };
   }
 }
 
-async function checkRateLimit(env, key, maxPerMin = 40) {
+async function checkRateLimit(env, key, maxPerMin = 45) {
   const now = Date.now();
   if (env.BOT_KV) {
     try {
@@ -97,7 +95,7 @@ function securityHeaders(extra = {}) {
   return {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=()",
     "Content-Security-Policy":
       "default-src 'self' https://telegram.org https://tapi.bale.ai https://fonts.googleapis.com https://fonts.gstatic.com; " +
       "script-src 'self' 'unsafe-inline' https://telegram.org https://tapi.bale.ai; " +
@@ -114,7 +112,7 @@ function getConfig(env) {
     BOT_TOKEN: env.BOT_TOKEN || "",
     BALE_TOKEN: env.BALE_TOKEN || "",
     ADMIN_ID: String(env.ADMIN_ID || ""),
-    WEBHOOK_SECRET: String(env.WEBHOOK_SECRET || env.BOT_TOKEN || ""),
+    WEBHOOK_SECRET: String(env.WEBHOOK_SECRET || env.BOT_TOKEN || "tatilifars_fallback_secret"),
   };
 }
 
@@ -150,8 +148,8 @@ async function fetchLiveMetarMap() {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/3.1" },
-        signal: AbortSignal.timeout(2200),
+        headers: { "User-Agent": "TatiliFarsWeather/3.2" },
+        signal: AbortSignal.timeout(2000),
       }
     );
     if (!res.ok) return map;
@@ -178,161 +176,170 @@ async function fetchLiveMetarMap() {
 }
 
 async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
-  if (!forceRefresh && env.BOT_KV) {
+  let staleCache = null;
+  if (env.BOT_KV) {
     try {
-      const cached = await env.BOT_KV.get("miniapp_data_v7");
+      const cached = await env.BOT_KV.get("miniapp_data_v8");
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Date.now() - parsed.ts < 5 * 60 * 1000) return parsed.data;
+        staleCache = parsed.data;
+        if (!forceRefresh && Date.now() - parsed.ts < 5 * 60 * 1000) return parsed.data;
       }
     } catch {}
   }
 
-  const lats = CITIES.map((c) => c.lat).join(",");
-  const lons = CITIES.map((c) => c.lon).join(",");
+  try {
+    const lats = CITIES.map((c) => c.lat).join(",");
+    const lons = CITIES.map((c) => c.lon).join(",");
 
-  const [wRes, aRes, metarMap] = await Promise.all([
-    fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTehran&forecast_days=4`
-    ),
-    fetch(
-      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lats}&longitude=${lons}&current=us_aqi&timezone=Asia%2FTehran`
-    ),
-    fetchLiveMetarMap(),
-  ]);
+    const [wRes, aRes, metarMap] = await Promise.all([
+      fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTehran&forecast_days=4`,
+        { signal: AbortSignal.timeout(4500) }
+      ),
+      fetch(
+        `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lats}&longitude=${lons}&current=us_aqi&timezone=Asia%2FTehran`,
+        { signal: AbortSignal.timeout(4500) }
+      ),
+      fetchLiveMetarMap(),
+    ]);
 
-  const wRaw = await wRes.json();
-  const aRaw = await aRes.json();
-  const wList = Array.isArray(wRaw) ? wRaw : [wRaw];
-  const aList = Array.isArray(aRaw) ? aRaw : [aRaw];
+    const wRaw = await wRes.json();
+    const aRaw = await aRes.json();
+    const wList = Array.isArray(wRaw) ? wRaw : [wRaw];
+    const aList = Array.isArray(aRaw) ? aRaw : [aRaw];
 
-  const nowHourIso = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Tehran",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hour12: false,
-  })
-    .format(new Date())
-    .replace(" ", "T")
-    .slice(0, 13);
-
-  const citiesData = CITIES.map((c, idx) => {
-    const w = wList[idx] || {};
-    const a = aList[idx] || {};
-    const cur = w.current || {};
-    const daily = w.daily || {};
-    const hourly = w.hourly || {};
-    const metar = metarMap[c.icao] || {};
-
-    let startIdx = 0;
-    if (Array.isArray(hourly.time)) {
-      const found = hourly.time.findIndex((t) => t.startsWith(nowHourIso));
-      if (found >= 0) startIdx = found;
-    }
-
-    const nextHours = [];
-    for (let i = startIdx; i < Math.min(startIdx + 12, (hourly.time || []).length); i++) {
-      let hCode = hourly.weather_code?.[i] ?? 0;
-      const hPrecip = hourly.precipitation?.[i] ?? 0;
-      const hPop = hourly.precipitation_probability?.[i] ?? 0;
-      if (hCode <= 3 && (hPrecip > 0.05 || hPop >= 75)) hCode = 61;
-      nextHours.push({
-        t: (hourly.time[i] || "").slice(11, 16),
-        tmp: Math.round(hourly.temperature_2m?.[i] ?? 0),
-        c: hCode,
-        p: hPop,
-        d: hourly.is_day?.[i] ?? 1,
-      });
-    }
-
-    let liveCode = cur.weather_code ?? 0;
-    const curRain = (cur.rain ?? 0) + (cur.showers ?? 0) + (cur.precipitation ?? 0);
-    const curSnow = cur.snowfall ?? 0;
-    const nowPop = nextHours[0]?.p ?? 0;
-    const nowHourlyPrecip = hourly.precipitation?.[startIdx] ?? 0;
-
-    if (metar.overrideCode !== null && metar.overrideCode !== undefined) {
-      liveCode = metar.overrideCode;
-    } else if (curSnow > 0) {
-      liveCode = 71;
-    } else if (curRain > 0 || nowHourlyPrecip > 0.05) {
-      liveCode = curRain >= 1.5 ? 63 : 51;
-    } else if (liveCode <= 3 && nowPop >= 70) {
-      liveCode = 51;
-    }
-
-    if (nextHours[0]) nextHours[0].c = liveCode;
-
-    const nextDays = [];
-    for (let d = 0; d < Math.min(4, (daily.time || []).length); d++) {
-      const dateObj = new Date(`${daily.time[d]}T12:00:00Z`);
-      const dayLabel =
-        d === 0
-          ? "امروز"
-          : d === 1
-            ? "فردا"
-            : new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
-                weekday: "long",
-                timeZone: "Asia/Tehran",
-              }).format(dateObj);
-      nextDays.push({
-        day: dayLabel,
-        c: daily.weather_code?.[d] ?? 0,
-        min: Math.round(daily.temperature_2m_min?.[d] ?? 0),
-        max: Math.round(daily.temperature_2m_max?.[d] ?? 0),
-        p: daily.precipitation_probability_max?.[d] ?? 0,
-      });
-    }
-
-    const finalTemp =
-      c.id === "shiraz" && typeof metar.temp === "number"
-        ? metar.temp
-        : Math.round(cur.temperature_2m ?? 0);
-
-    return {
-      id: c.id,
-      name: c.name,
-      temp: finalTemp,
-      feels: Math.round(cur.apparent_temperature ?? finalTemp),
-      hum: Math.round(cur.relative_humidity_2m ?? 0),
-      wind: Math.round(cur.wind_speed_10m ?? 0),
-      day: cur.is_day ?? 1,
-      code: liveCode,
-      min: Math.round(daily.temperature_2m_min?.[0] ?? 0),
-      max: Math.round(daily.temperature_2m_max?.[0] ?? 0),
-      aqi: Math.round(a.current?.us_aqi ?? 45),
-      hourly: nextHours,
-      daily: nextDays,
-    };
-  });
-
-  const payload = {
-    updatedAt: new Intl.DateTimeFormat("fa-IR", {
+    const nowHourIso = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Tehran",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
       hour: "2-digit",
-      minute: "2-digit",
       hour12: false,
-      timeZone: "Asia/Tehran",
-    }).format(new Date()),
-    dateFa: new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      timeZone: "Asia/Tehran",
-    }).format(new Date()),
-    cities: citiesData,
-  };
+    })
+      .format(new Date())
+      .replace(" ", "T")
+      .slice(0, 13);
 
-  if (env.BOT_KV) {
-    try {
-      await env.BOT_KV.put("miniapp_data_v7", JSON.stringify({ ts: Date.now(), data: payload }), {
-        expirationTtl: 1800,
-      });
-    } catch {}
+    const citiesData = CITIES.map((c, idx) => {
+      const w = wList[idx] || {};
+      const a = aList[idx] || {};
+      const cur = w.current || {};
+      const daily = w.daily || {};
+      const hourly = w.hourly || {};
+      const metar = metarMap[c.icao] || {};
+
+      let startIdx = 0;
+      if (Array.isArray(hourly.time)) {
+        const found = hourly.time.findIndex((t) => t.startsWith(nowHourIso));
+        if (found >= 0) startIdx = found;
+      }
+
+      const nextHours = [];
+      for (let i = startIdx; i < Math.min(startIdx + 12, (hourly.time || []).length); i++) {
+        let hCode = hourly.weather_code?.[i] ?? 0;
+        const hPrecip = hourly.precipitation?.[i] ?? 0;
+        const hPop = hourly.precipitation_probability?.[i] ?? 0;
+        if (hCode <= 3 && (hPrecip > 0.05 || hPop >= 75)) hCode = 61;
+        nextHours.push({
+          t: (hourly.time[i] || "").slice(11, 16),
+          tmp: Math.round(hourly.temperature_2m?.[i] ?? 0),
+          c: hCode,
+          p: hPop,
+          d: hourly.is_day?.[i] ?? 1,
+        });
+      }
+
+      let liveCode = cur.weather_code ?? 0;
+      const curRain = (cur.rain ?? 0) + (cur.showers ?? 0) + (cur.precipitation ?? 0);
+      const curSnow = cur.snowfall ?? 0;
+      const nowPop = nextHours[0]?.p ?? 0;
+      const nowHourlyPrecip = hourly.precipitation?.[startIdx] ?? 0;
+
+      if (metar.overrideCode !== null && metar.overrideCode !== undefined) {
+        liveCode = metar.overrideCode;
+      } else if (curSnow > 0) {
+        liveCode = 71;
+      } else if (curRain > 0 || nowHourlyPrecip > 0.05) {
+        liveCode = curRain >= 1.5 ? 63 : 51;
+      } else if (liveCode <= 3 && nowPop >= 70) {
+        liveCode = 51;
+      }
+
+      if (nextHours[0]) nextHours[0].c = liveCode;
+
+      const nextDays = [];
+      for (let d = 0; d < Math.min(4, (daily.time || []).length); d++) {
+        const dateObj = new Date(`${daily.time[d]}T12:00:00Z`);
+        const dayLabel =
+          d === 0
+            ? "امروز"
+            : d === 1
+              ? "فردا"
+              : new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+                  weekday: "long",
+                  timeZone: "Asia/Tehran",
+                }).format(dateObj);
+        nextDays.push({
+          day: dayLabel,
+          c: daily.weather_code?.[d] ?? 0,
+          min: Math.round(daily.temperature_2m_min?.[d] ?? 0),
+          max: Math.round(daily.temperature_2m_max?.[d] ?? 0),
+          p: daily.precipitation_probability_max?.[d] ?? 0,
+        });
+      }
+
+      const finalTemp =
+        c.id === "shiraz" && typeof metar.temp === "number"
+          ? metar.temp
+          : Math.round(cur.temperature_2m ?? 0);
+
+      return {
+        id: c.id,
+        name: c.name,
+        temp: finalTemp,
+        feels: Math.round(cur.apparent_temperature ?? finalTemp),
+        hum: Math.round(cur.relative_humidity_2m ?? 0),
+        wind: Math.round(cur.wind_speed_10m ?? 0),
+        day: cur.is_day ?? 1,
+        code: liveCode,
+        min: Math.round(daily.temperature_2m_min?.[0] ?? 0),
+        max: Math.round(daily.temperature_2m_max?.[0] ?? 0),
+        aqi: Math.round(a.current?.us_aqi ?? 45),
+        hourly: nextHours,
+        daily: nextDays,
+      };
+    });
+
+    const payload = {
+      updatedAt: new Intl.DateTimeFormat("fa-IR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        timeZone: "Asia/Tehran",
+      }).format(new Date()),
+      dateFa: new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        timeZone: "Asia/Tehran",
+      }).format(new Date()),
+      cities: citiesData,
+    };
+
+    if (env.BOT_KV) {
+      try {
+        await env.BOT_KV.put("miniapp_data_v8", JSON.stringify({ ts: Date.now(), data: payload }), {
+          expirationTtl: 3600,
+        });
+      } catch {}
+    }
+
+    return payload;
+  } catch (err) {
+    if (staleCache) return staleCache;
+    throw err;
   }
-
-  return payload;
 }
 
 function renderMiniAppHtml(pageToken, initialData, isBaleClient) {
@@ -361,12 +368,16 @@ ${sdkScript}
   --text:#ffffff;--muted:rgba(255,255,255,0.78);
   --pop:#bae6fd;--divider:rgba(255,255,255,0.14);
 }
-*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+*{
+  box-sizing:border-box;margin:0;padding:0;
+  -webkit-tap-highlight-color:transparent;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+}
 body{
   font-family:'Vazirmatn',system-ui,-apple-system,Tahoma,sans-serif;color:var(--text);
   min-height:100vh;overflow-x:hidden;position:relative;
   background:linear-gradient(175deg,var(--bg1) 0%,var(--bg2) 52%,var(--bg3) 100%);
-  transition:color 0.25s ease;
+  transition:color 0.2s ease;
 }
 
 body.theme-clear-day{--bg1:#1150ab;--bg2:#2f80e0;--bg3:#6db5f5}
@@ -393,7 +404,7 @@ body.mode-dark{
 
 body.mode-light{
   --bg1:#f1f5f9;--bg2:#f8fafc;--bg3:#ffffff;
-  --card-bg:linear-gradient(155deg,rgba(255,255,255,0.95) 0%,rgba(241,245,249,0.9) 100%);
+  --card-bg:linear-gradient(155deg,rgba(255,255,255,0.96) 0%,rgba(241,245,249,0.92) 100%);
   --card-border:rgba(15,23,42,0.09);
   --card-top:rgba(255,255,255,1);
   --chip-bg:rgba(15,23,42,0.06);
@@ -402,12 +413,12 @@ body.mode-light{
   --pop:#0284c7;--divider:rgba(15,23,42,0.08);
 }
 
-#sky-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;transition:opacity 0.3s ease}
-body.mode-light #sky-canvas{opacity:0.45}
+#sky-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+body.mode-light #sky-canvas{opacity:0.42}
 
 .app{
   position:relative;z-index:2;max-width:480px;margin:0 auto;
-  padding:12px 15px 24px;display:flex;flex-direction:column;gap:13px;
+  padding:12px 15px 24px;display:flex;flex-direction:column;gap:12px;
 }
 
 .top-row{display:flex;align-items:center;gap:8px}
@@ -417,22 +428,22 @@ body.mode-light #sky-canvas{opacity:0.45}
   flex-shrink:0;background:var(--chip-bg);
   border:1px solid var(--card-border);color:var(--text);
   padding:6px 14px;border-radius:999px;font-family:inherit;
-  font-size:13px;font-weight:600;cursor:pointer;transition:transform 0.12s,background 0.15s;
+  font-size:13px;font-weight:600;cursor:pointer;transition:transform 0.1s,background 0.15s;
 }
-.city-chip:active{transform:scale(0.95)}
+.city-chip:active{transform:scale(0.94)}
 .city-chip.active{background:var(--chip-active-bg);color:var(--chip-active-text);font-weight:800;border-color:transparent;box-shadow:0 4px 12px rgba(0,0,0,0.14)}
 
 .mode-btn{
   flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;
   width:34px;height:34px;border-radius:50%;
   background:var(--chip-bg);border:1px solid var(--card-border);
-  color:var(--text);cursor:pointer;font-size:15px;transition:transform 0.12s;
+  color:var(--text);cursor:pointer;font-size:15px;transition:transform 0.25s ease;
 }
-.mode-btn:active{transform:scale(0.9)}
+.mode-btn.rot{transform:rotate(180deg) scale(0.92)}
 
-#stage{display:flex;flex-direction:column;gap:13px;will-change:transform,opacity}
-#stage.pop-in{animation:popFade 0.22s cubic-bezier(0.22,1,0.36,1)}
-@keyframes popFade{from{opacity:0.45;transform:translate3d(0,5px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+#stage{display:flex;flex-direction:column;gap:12px;will-change:transform,opacity}
+#stage.pop-in{animation:popFade 0.2s cubic-bezier(0.22,1,0.36,1)}
+@keyframes popFade{from{opacity:0.5;transform:translate3d(0,4px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 
 .hero{text-align:center;padding:4px 8px 2px}
 .city-title{font-size:27px;font-weight:800;letter-spacing:-0.3px}
@@ -446,6 +457,11 @@ body.mode-light #sky-canvas{opacity:0.45}
 .temp-main{font-size:78px;font-weight:300;line-height:1;letter-spacing:-2px;font-variant-numeric:tabular-nums}
 .cond-line{font-size:16px;font-weight:700}
 .minmax-line{font-size:12.5px;color:var(--muted);margin-top:3px}
+.tip-pill{
+  display:inline-block;margin-top:7px;padding:4px 12px;border-radius:999px;
+  background:var(--chip-bg);border:1px solid var(--card-border);
+  font-size:11.5px;color:var(--text);opacity:0.92;
+}
 
 .card{
   position:relative;overflow:hidden;
@@ -468,14 +484,20 @@ body.mode-light #sky-canvas{opacity:0.45}
   display:inline-flex;align-items:center;justify-content:center;
   width:25px;height:25px;border-radius:50%;
   background:var(--chip-bg);border:1px solid var(--card-border);
-  color:var(--text);cursor:pointer;
+  color:var(--text);cursor:pointer;font-size:12px;
 }
-.refresh-btn.spinning svg{animation:spin 0.65s linear infinite}
+.refresh-btn.spinning svg{animation:spin 0.6s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-.hourly-row{display:flex;gap:14px;overflow-x:auto;padding:3px 2px;scrollbar-width:none}
+.hourly-row{
+  display:flex;gap:14px;overflow-x:auto;padding:3px 2px;
+  scrollbar-width:none;scroll-snap-type:x proximity;
+}
 .hourly-row::-webkit-scrollbar{display:none}
-.h-item{flex-shrink:0;min-width:52px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px}
+.h-item{
+  flex-shrink:0;min-width:52px;text-align:center;scroll-snap-align:start;
+  display:flex;flex-direction:column;align-items:center;gap:5px;
+}
 .h-time{font-size:11.5px;color:var(--muted);font-weight:600}
 .h-svg{width:32px;height:32px}
 .h-pop{font-size:10.5px;color:var(--pop);font-weight:700;min-height:14px}
@@ -527,28 +549,28 @@ body.mode-light #sky-canvas{opacity:0.45}
 }
 .ui-ico{width:14px;height:14px;flex-shrink:0}
 
-/* پنجره حریم خصوصی با انیمیشن سبک */
 .modal-bg{
-  position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.62);
-  display:none;align-items:center;justify-content:center;padding:18px;
+  position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.65);
+  display:none;align-items:center;justify-content:center;padding:16px;
 }
-.modal-bg.open{display:flex;animation:fadeBg 0.2s ease}
+.modal-bg.open{display:flex;animation:fadeBg 0.18s ease}
 @keyframes fadeBg{from{opacity:0}to{opacity:1}}
 .modal-box{
-  width:100%;max-width:400px;background:#0f172a;color:#f8fafc;
+  width:100%;max-width:410px;background:#0f172a;color:#f8fafc;
   border:1px solid rgba(255,255,255,0.16);border-radius:22px;padding:18px;
   box-shadow:0 20px 45px rgba(0,0,0,0.45);
-  animation:modalPop 0.24s cubic-bezier(0.22,1,0.36,1);
+  animation:modalPop 0.22s cubic-bezier(0.22,1,0.36,1);
 }
-@keyframes modalPop{from{opacity:0;transform:scale(0.93)}to{opacity:1;transform:scale(1)}}
+@keyframes modalPop{from{opacity:0;transform:scale(0.94)}to{opacity:1;transform:scale(1)}}
 body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,0.12)}
-.modal-title{font-size:15px;font-weight:800;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.modal-title{font-size:14.5px;font-weight:800;margin-bottom:8px;display:flex;align-items:center;gap:8px}
 .shield-badge{
   display:inline-flex;align-items:center;justify-content:center;
   width:28px;height:28px;border-radius:50%;
   background:rgba(16,185,129,0.16);color:#10b981;font-size:14px;
 }
-.modal-list{list-style:none;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.75;opacity:0.92}
+.modal-intro{font-size:12px;line-height:1.7;opacity:0.86;margin-bottom:10px}
+.modal-list{list-style:none;display:flex;flex-direction:column;gap:7px;font-size:12px;line-height:1.72;opacity:0.94}
 .modal-close{
   margin-top:14px;width:100%;padding:9px;border-radius:12px;border:none;
   background:#2563eb;color:#fff;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;
@@ -607,6 +629,7 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
       </div>
       <div class="cond-line" id="cond-line">در حال دریافت...</div>
       <div class="minmax-line" id="minmax-line">بیشینه --° • کمینه --°</div>
+      <div class="tip-pill" id="tip-pill">در حال بررسی شرایط...</div>
     </div>
 
     <div class="card weather-surface">
@@ -685,15 +708,16 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
   </div>
 </div>
 
-<!-- پنجره قوانین حریم خصوصی (بار اول خودکار باز می‌شود) -->
+<!-- بیانیه رسمی حریم خصوصی و امنیت کاربران (بار اول خودکار باز می‌شود) -->
 <div class="modal-bg" id="privacy-modal">
   <div class="modal-box">
-    <div class="modal-title"><span class="shield-badge">🔒</span> حریم خصوصی و امنیت داده‌ها</div>
+    <div class="modal-title"><span class="shield-badge">🔒</span> بیانیه حریم خصوصی و امنیت کاربران</div>
+    <div class="modal-intro">حفظ حریم خصوصی و امنیت داده‌های شما اولویت اصلی ماست. فعالیت این سامانه بر پایه اصول شفافیت و حداقل دسترسی طراحی شده است:</div>
     <ul class="modal-list">
-      <li>• این مینی‌اپ هیچ‌گونه دسترسی به <b>دوربین، میکروفون، مخاطبین، پیام‌ها یا موقعیت مکانی دقیق (GPS)</b> شما ندارد و هیچ صدا یا تصویری ضبط نمی‌کند.</li>
-      <li>• هیچ اطلاعات شخصی یا هویتی از کاربران روی سرور ذخیره نمی‌شود.</li>
-      <li>• نام شهر انتخابی و تم نمایش (شب/روز) فقط روی حافظه گوشی خودتان نگهداری می‌شود.</li>
-      <li>• تمامی ارتباطات به صورت رمزنگاری‌شده (HTTPS) انجام می‌گیرد.</li>
+      <li>• <b>عدم دسترسی به سخت‌افزار:</b> هیچ دسترسی به دوربین، میکروفون، مخاطبین، پیام‌ها، گالری یا موقعیت مکانی دقیق (GPS) شما نداریم و هیچ صدا یا تصویری ضبط نمی‌شود.</li>
+      <li>• <b>عدم جمع‌آوری و فروش داده:</b> هیچ اطلاعات هویتی، شماره تلفن یا تاریخچه فعالیت شما در سرور ذخیره یا به شخص ثالث منتقل نمی‌شود.</li>
+      <li>• <b>ذخیره‌سازی محلی:</b> تنها شهر انتخابی و تم نمایش (شب/روز) برای راحتی شما روی حافظه خود گوشی نگهداری می‌شود.</li>
+      <li>• <b>ارتباط رمزنگاری‌شده:</b> تمامی ارتباطات از طریق پروتکل امن HTTPS و بدون کوکی یا ردیاب تبلیغاتی انجام می‌گیرد.</li>
     </ul>
     <button class="modal-close" id="privacy-close" type="button">متوجه شدم و ادامه</button>
   </div>
@@ -739,6 +763,9 @@ function applyDisplayMode() {
 applyDisplayMode();
 
 document.getElementById("mode-btn").addEventListener("click", () => {
+  const btn = document.getElementById("mode-btn");
+  btn.classList.add("rot");
+  setTimeout(() => btn.classList.remove("rot"), 220);
   displayMode = displayMode === "sky" ? "dark" : displayMode === "dark" ? "light" : "sky";
   try { localStorage.setItem("tf_mode", displayMode); } catch {}
   applyDisplayMode();
@@ -783,6 +810,16 @@ function decodeWeather(code, isDay, aqi) {
   return { label: isDay ? "صاف و آفتابی" : "صاف و پرستاره", iconType: isDay ? "clear-day" : "clear-night", scene: "clear" };
 }
 
+function getSmartTip(c, scene) {
+  if (scene === "storm") return "⛈️ هوا ناپایدار است؛ در فضای باز احتیاط کنید";
+  if (scene === "rain") return "☔ بارندگی در جریان است؛ چتر همراه داشته باشید";
+  if (scene === "snow") return "❄️ هوا برفی و سرد است؛ لباس گرم بپوشید";
+  if (c.aqi >= 150) return "😷 کیفیت هوا ناسالم است؛ از ماسک استفاده کنید";
+  if (c.temp <= 6) return "🧥 هوا سرد است؛ لباس گرم فراموش نشود";
+  if (c.temp >= 33) return "☀️ هوا گرم است؛ آب کافی بنوشید";
+  return "✨ شرایط جوی پایدار و مناسب است";
+}
+
 function aqiInfo(aqi) {
   if (aqi <= 50) return "🟢 هوای پاک";
   if (aqi <= 100) return "🟡 قابل قبول";
@@ -802,7 +839,7 @@ function animateTemp(target) {
   const start = displayedTemp;
   const startTime = performance.now();
   function step(now) {
-    const p = Math.min(1, (now - startTime) / 240);
+    const p = Math.min(1, (now - startTime) / 220);
     const ease = 1 - Math.pow(1 - p, 3);
     el.textContent = Math.round(start + (target - start) * ease) + "°";
     if (p < 1) tempAnimId = requestAnimationFrame(step);
@@ -811,43 +848,40 @@ function animateTemp(target) {
   tempAnimId = requestAnimationFrame(step);
 }
 
-/* --- موتور انیمیشن ۳۰ فریم با پاشش سبک باران روی کارت‌ها و آیکون --- */
+/* --- موتور انیمیشن ۳۰ فریم با همگام‌سازی لحظه‌ای اسکرول (بدون جا ماندن پاشش باران) --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d", { alpha: true });
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
 let particles = [], splashes = [], stars = [], flashAlpha = 0;
-let surfaces = [];
-let lastFrame = 0, rafId = null, scrollTimer = null;
+let docSurfaces = [];
+let lastFrame = 0, rafId = null;
 
-function updateSurfaces() {
+function cacheDocSurfaces() {
+  const sy = window.scrollY || window.pageYOffset || 0;
   const els = document.querySelectorAll(".weather-surface");
   const list = [];
   for (let i = 0; i < els.length; i++) {
     const r = els[i].getBoundingClientRect();
-    if (r.width > 0 && r.bottom > 0 && r.top < H) {
-      list.push({ left: r.left + 8, right: r.right - 8, top: r.top });
+    if (r.width > 0) {
+      list.push({ left: r.left + 8, right: r.right - 8, docTop: r.top + sy });
     }
   }
-  surfaces = list;
+  docSurfaces = list;
 }
 
 function resizeCanvas() {
   W = canvas.width = window.innerWidth;
   H = canvas.height = window.innerHeight;
-  updateSurfaces();
+  cacheDocSurfaces();
 }
 window.addEventListener("resize", resizeCanvas);
-window.addEventListener("scroll", () => {
-  clearTimeout(scrollTimer);
-  scrollTimer = setTimeout(updateSurfaces, 120);
-}, { passive: true });
 resizeCanvas();
 
 function initParticles() {
   particles = []; splashes = []; stars = [];
-  updateSurfaces();
+  cacheDocSurfaces();
   if (!currentIsDay && (currentScene === "clear" || currentScene === "partly")) {
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 30; i++) {
       stars.push({
         x: Math.random() * W, y: Math.random() * H * 0.55,
         r: Math.random() * 1.3 + 0.4, a: Math.random(),
@@ -856,7 +890,7 @@ function initParticles() {
     }
   }
   if (currentScene === "rain" || currentScene === "storm") {
-    const drops = currentScene === "storm" ? 52 : 38;
+    const drops = currentScene === "storm" ? 50 : 36;
     for (let i = 0; i < drops; i++) {
       const near = i % 2 === 0;
       particles.push({
@@ -868,7 +902,7 @@ function initParticles() {
       });
     }
   } else if (currentScene === "snow") {
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 34; i++) {
       particles.push({
         x: Math.random() * W, y: Math.random() * H,
         r: 1.6 + Math.random() * 2,
@@ -896,6 +930,8 @@ function animateSky(now) {
   lastFrame = now;
   ctx.clearRect(0, 0, W, H);
 
+  const sy = window.scrollY || window.pageYOffset || 0;
+
   if (stars.length && displayMode !== "light") {
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
@@ -919,12 +955,13 @@ function animateSky(now) {
 
       let hit = false;
       if (p.near && splashes.length < 22) {
-        for (let j = 0; j < surfaces.length; j++) {
-          const s = surfaces[j];
-          if (p.x >= s.left && p.x <= s.right && prevY <= s.top && p.y >= s.top) {
+        for (let j = 0; j < docSurfaces.length; j++) {
+          const s = docSurfaces[j];
+          const viewTop = s.docTop - sy;
+          if (viewTop > 0 && viewTop < H && p.x >= s.left && p.x <= s.right && prevY <= viewTop && p.y >= viewTop) {
             hit = true;
-            splashes.push({ x: p.x, y: s.top, vx: -26, vy: -46, life: 0.22 });
-            splashes.push({ x: p.x, y: s.top, vx: 24, vy: -40, life: 0.22 });
+            splashes.push({ x: p.x, docY: s.docTop, vx: -26, vy: -46, life: 0.22 });
+            splashes.push({ x: p.x, docY: s.docTop, vx: 24, vy: -40, life: 0.22 });
             break;
           }
         }
@@ -945,11 +982,17 @@ function animateSky(now) {
       for (let i = splashes.length - 1; i >= 0; i--) {
         const sp = splashes[i];
         sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
+        sp.docY += sp.vy * dt;
         sp.vy += 260 * dt;
         sp.life -= dt;
-        if (sp.life <= 0) splashes.splice(i, 1);
-        else { ctx.beginPath(); ctx.arc(sp.x, sp.y, 1.2, 0, Math.PI * 2); ctx.fill(); }
+        if (sp.life <= 0) {
+          splashes.splice(i, 1);
+        } else {
+          const drawY = sp.docY - sy;
+          if (drawY > -10 && drawY < H + 10) {
+            ctx.beginPath(); ctx.arc(sp.x, drawY, 1.2, 0, Math.PI * 2); ctx.fill();
+          }
+        }
       }
     }
 
@@ -1010,6 +1053,7 @@ function renderCity(cityId, animateSwitch = false) {
   animateTemp(c.temp);
   document.getElementById("cond-line").textContent = info.label;
   document.getElementById("minmax-line").textContent = "بیشینه " + c.max + "° • کمینه " + c.min + "°";
+  document.getElementById("tip-pill").textContent = getSmartTip(c, info.scene);
 
   document.getElementById("m-aqi").textContent = c.aqi;
   document.getElementById("m-aqi-sub").textContent = aqiInfo(c.aqi);
@@ -1033,7 +1077,7 @@ function renderCity(cityId, animateSwitch = false) {
       '<div class="d-temps"><span style="opacity:0.75">' + d.min + '°</span><div class="bar-wrap"><div class="bar-fill"></div></div><span>' + d.max + '°</span></div></div>';
   }).join("");
 
-  setTimeout(updateSurfaces, 80);
+  requestAnimationFrame(cacheDocSurfaces);
 }
 
 function buildCityBar() {
@@ -1048,6 +1092,8 @@ function buildCityBar() {
     bar.appendChild(btn);
   });
 }
+
+const refIconSvg = '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
 
 async function loadAllData(manual = false) {
   const refBtn = document.getElementById("refresh-btn");
@@ -1065,10 +1111,18 @@ async function loadAllData(manual = false) {
     buildCityBar();
     document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
     renderCity(selectedCityId, false);
+    if (manual && refBtn) {
+      refBtn.classList.remove("spinning");
+      refBtn.textContent = "✓";
+      setTimeout(() => { refBtn.innerHTML = refIconSvg; }, 900);
+    }
   } catch {
-    if (!appData) document.getElementById("cond-line").textContent = "⚠️ خطا در اتصال";
-  } finally {
-    if (refBtn) setTimeout(() => refBtn.classList.remove("spinning"), 350);
+    if (refBtn) refBtn.classList.remove("spinning");
+    if (appData) {
+      document.getElementById("upd-time").textContent = "آفلاین • آخرین آمار";
+    } else {
+      document.getElementById("cond-line").textContent = "⚠️ خطا در اتصال";
+    }
   }
 }
 
@@ -1090,19 +1144,18 @@ document.getElementById("share-btn").addEventListener("click", async () => {
   } catch {}
 });
 
-/* پاپ‌آپ حریم خصوصی: بار اول خودکار باز می‌شود و پس از تایید دیگر نمایش داده نمی‌شود */
 const pModal = document.getElementById("privacy-modal");
 function closePrivacy() {
   pModal.classList.remove("open");
-  try { localStorage.setItem("tf_privacy_seen", "1"); } catch {}
+  try { localStorage.setItem("tf_privacy_v2", "1"); } catch {}
 }
 document.getElementById("privacy-btn").addEventListener("click", () => pModal.classList.add("open"));
 document.getElementById("privacy-close").addEventListener("click", closePrivacy);
 pModal.addEventListener("click", (e) => { if (e.target === pModal) closePrivacy(); });
 
 try {
-  if (!localStorage.getItem("tf_privacy_seen")) {
-    setTimeout(() => pModal.classList.add("open"), 450);
+  if (!localStorage.getItem("tf_privacy_v2")) {
+    setTimeout(() => pModal.classList.add("open"), 400);
   }
 } catch {}
 
@@ -1157,10 +1210,11 @@ async function handleBotUpdate(env, update, appUrl) {
       text:
         "🌤 <b>هواشناسی زنده شهرهای فارس</b>\n\n" +
         "برای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی و شاخص آلودگی هوا، روی دکمه زیر بزنید.\n\n" +
-        "🔒 <b>تضمین حریم خصوصی و امنیت شما:</b>\n" +
+        "🔒 <b>بیانیه حریم خصوصی و امنیت شما:</b>\n" +
         "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
-        "• هیچ صدا، تصویر یا اطلاعات شخصی از شما ضبط و ذخیره نمی‌شود.\n\n" +
-        "© Developed by <b>Parsa Juju</b>",
+        "• هیچ صدا، تصویر یا اطلاعات هویتی از شما ضبط و ذخیره نمی‌شود.\n" +
+        "• ارتباطات کاملاً رمزنگاری‌شده (HTTPS) و بدون ردیاب است.\n\n" +
+        "© All rights reserved by <b>Parsa Juju</b>",
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
@@ -1189,10 +1243,11 @@ async function handleBaleUpdate(env, update, appUrl) {
       text:
         "🌤 هواشناسی زنده شهرهای فارس\n\n" +
         "برای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی و شاخص آلودگی هوا، روی دکمه زیر بزنید.\n\n" +
-        "🔒 تضمین حریم خصوصی و امنیت شما:\n" +
+        "🔒 بیانیه حریم خصوصی و امنیت شما:\n" +
         "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
-        "• هیچ صدا، تصویر یا اطلاعات شخصی از شما ضبط و ذخیره نمی‌شود.\n\n" +
-        "© Developed by Parsa Juju",
+        "• هیچ صدا، تصویر یا اطلاعات هویتی از شما ضبط و ذخیره نمی‌شود.\n" +
+        "• ارتباطات کاملاً رمزنگاری‌شده (HTTPS) و بدون ردیاب است.\n\n" +
+        "© All rights reserved by Parsa Juju",
       reply_markup: {
         inline_keyboard: [
           [{ text: "🌤 باز کردن اپلیکیشن هواشناسی", web_app: { url: appUrl } }],
@@ -1214,7 +1269,7 @@ export default {
     }
 
     if (request.method === "GET") {
-      if (!(await checkRateLimit(env, `ip:${clientIp}`, 40))) {
+      if (!(await checkRateLimit(env, `ip:${clientIp}`, 45))) {
         return new Response("Too Many Requests", { status: 429, headers: securityHeaders() });
       }
 
