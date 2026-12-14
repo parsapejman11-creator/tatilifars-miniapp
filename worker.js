@@ -144,14 +144,13 @@ async function baleApi(token, method, body) {
   }
 }
 
-/* دریافت سریع متار فرودگاهی با تایم‌اوت ۲.۵ ثانیه‌ای تا هرگز باعث کندی نشود */
 async function fetchLiveMetarMap() {
   const map = {};
   try {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/2.0" },
+        headers: { "User-Agent": "TatiliFarsWeather/2.1" },
         signal: AbortSignal.timeout(2500),
       }
     );
@@ -181,7 +180,7 @@ async function fetchLiveMetarMap() {
 async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
   if (!forceRefresh && env.BOT_KV) {
     try {
-      const cached = await env.BOT_KV.get("miniapp_data_v5");
+      const cached = await env.BOT_KV.get("miniapp_data_v6");
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Date.now() - parsed.ts < 5 * 60 * 1000) return parsed.data;
@@ -327,7 +326,7 @@ async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
 
   if (env.BOT_KV) {
     try {
-      await env.BOT_KV.put("miniapp_data_v5", JSON.stringify({ ts: Date.now(), data: payload }), {
+      await env.BOT_KV.put("miniapp_data_v6", JSON.stringify({ ts: Date.now(), data: payload }), {
         expirationTtl: 1800,
       });
     } catch {}
@@ -343,7 +342,6 @@ function renderMiniAppHtml(pageToken) {
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
 <title>هواشناسی زنده فارس</title>
-<!-- بارگذاری غیرمسدودکننده (async) تا در بله روی همراه اول و رایتل هرگز گیر نکند -->
 <script async src="https://tapi.bale.ai/js/bale-web-app.js" onload="initHostApp()"></script>
 <script async src="https://telegram.org/js/telegram-web-app.js" onload="initHostApp()"></script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -353,7 +351,7 @@ function renderMiniAppHtml(pageToken) {
   --bg1:#165ab8;--bg2:#3b8eea;--bg3:#7cc0fb;
   --glass:rgba(255,255,255,0.13);
   --glass-top:rgba(255,255,255,0.34);
-  --glass-border:rgba(255,255,255,0.22);
+  --glass-border:rgba(255,255,255,0.2);
   --text:#ffffff;--muted:rgba(255,255,255,0.78);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -361,7 +359,7 @@ body{
   font-family:'Vazirmatn',system-ui,-apple-system,Tahoma,sans-serif;color:var(--text);
   min-height:100vh;overflow-x:hidden;position:relative;
   background:linear-gradient(175deg,var(--bg1) 0%,var(--bg2) 52%,var(--bg3) 100%);
-  transition:background 0.9s ease;
+  transition:background 0.85s ease;
 }
 
 body.theme-clear-day{--bg1:#1150ab;--bg2:#2f80e0;--bg3:#6db5f5}
@@ -375,17 +373,17 @@ body.theme-snow{--bg1:#334d68;--bg2:#597a99;--bg3:#8cabca}
 body.theme-fog{--bg1:#434d57;--bg2:#64707d;--bg3:#8c98a3}
 body.theme-dust{--bg1:#5e472d;--bg2:#876742;--bg3:#b09068}
 
-#sky-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+#sky-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;transition:opacity 0.35s ease}
 .sun-glow{
-  position:fixed;top:-80px;left:-70px;width:280px;height:280px;border-radius:50%;
-  background:radial-gradient(circle,rgba(255,244,184,0.55) 0%,rgba(255,215,100,0.14) 45%,transparent 72%);
+  position:fixed;top:-80px;left:-70px;width:270px;height:270px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,244,184,0.52) 0%,rgba(255,215,100,0.12) 45%,transparent 72%);
   pointer-events:none;z-index:0;opacity:0;transition:opacity 0.8s ease;
 }
 body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 
 .app{
   position:relative;z-index:2;max-width:480px;margin:0 auto;
-  padding:14px 16px 28px;display:flex;flex-direction:column;gap:14px;
+  padding:14px 16px 26px;display:flex;flex-direction:column;gap:14px;
 }
 
 .city-bar{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;scrollbar-width:none}
@@ -395,26 +393,49 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
   border:1px solid rgba(255,255,255,0.2);color:#fff;
   padding:7px 15px;border-radius:999px;font-family:inherit;
   font-size:13px;font-weight:600;cursor:pointer;
-  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:all 0.18s;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:all 0.2s ease;
 }
 .city-chip.active{background:#fff;color:#0f172a;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,0.18)}
 
-.hero{text-align:center;padding:8px 8px 6px}
+/* انیمیشن نرم جابه‌جایی بین شهرها */
+#stage{
+  display:flex;flex-direction:column;gap:14px;
+  transition:transform 0.24s cubic-bezier(0.22,1,0.36,1),opacity 0.22s ease;
+  will-change:transform,opacity;
+}
+#stage.slide-out{opacity:0.2;transform:translateX(-14px)}
+#stage.slide-in{opacity:0.2;transform:translateX(14px)}
+
+.hero{text-align:center;padding:6px 8px 4px}
 .city-title{font-size:28px;font-weight:800;letter-spacing:-0.3px}
 .date-sub{font-size:12.5px;color:var(--muted);margin-top:2px}
 .hero-temp-wrap{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0 2px}
-.hero-svg{width:66px;height:66px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.2))}
-.temp-main{font-size:80px;font-weight:300;line-height:1;letter-spacing:-2px;text-shadow:0 6px 20px rgba(0,0,0,0.16)}
+.hero-svg{width:66px;height:66px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.2));transition:transform 0.35s ease}
+.temp-main{font-size:80px;font-weight:300;line-height:1;letter-spacing:-2px;text-shadow:0 6px 20px rgba(0,0,0,0.16);font-variant-numeric:tabular-nums}
 .cond-line{font-size:16.5px;font-weight:700}
 .minmax-line{font-size:13px;color:var(--muted);margin-top:4px}
 
+/* کارت شیشه‌ای با نورپردازی خیلی ظریف و کم‌فشار */
 .card{
-  background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  position:relative;overflow:hidden;
+  background:var(--glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   border:1px solid var(--glass-border);
   border-top:1.5px solid var(--glass-top);
   border-radius:22px;padding:14px 16px;
-  box-shadow:0 10px 26px rgba(0,0,0,0.1),inset 0 1px 0 rgba(255,255,255,0.22);
+  box-shadow:0 10px 24px rgba(0,0,0,0.1),inset 0 1px 0 rgba(255,255,255,0.2);
 }
+.card::before{
+  content:"";position:absolute;top:0;left:-60%;width:45%;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,0.55),transparent);
+  opacity:0.55;pointer-events:none;
+  animation:glassSheen 9s ease-in-out infinite;
+}
+@keyframes glassSheen{
+  0%,65%{transform:translateX(0);opacity:0}
+  75%{opacity:0.6}
+  100%{transform:translateX(420%);opacity:0}
+}
+
 .card-head{
   display:flex;justify-content:space-between;align-items:center;
   font-size:12.5px;font-weight:700;color:var(--muted);
@@ -422,6 +443,17 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
   border-bottom:1px solid rgba(255,255,255,0.12);
 }
 .head-title{display:flex;align-items:center;gap:6px}
+.head-actions{display:flex;align-items:center;gap:7px}
+
+.refresh-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:26px;height:26px;border-radius:50%;
+  background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);
+  color:#fff;cursor:pointer;transition:background 0.2s,transform 0.2s;
+}
+.refresh-btn:active{transform:scale(0.9)}
+.refresh-btn.spinning svg{animation:spin 0.7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 .hourly-row{display:flex;gap:14px;overflow-x:auto;padding:4px 2px;scrollbar-width:none}
 .hourly-row::-webkit-scrollbar{display:none}
@@ -443,21 +475,33 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 .metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .m-box{
   background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);
-  border-top:1.5px solid rgba(255,255,255,0.32);
-  border-radius:18px;padding:12px 14px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  border-top:1.5px solid rgba(255,255,255,0.3);
+  border-radius:18px;padding:12px 14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
 }
 .m-lbl{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:5px}
 .m-val{font-size:21px;font-weight:800}
 .m-sub{font-size:11.5px;color:var(--muted);margin-top:3px}
 
-.footer-bar{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);padding:4px 4px 0}
+.footer-bar{
+  display:flex;justify-content:space-between;align-items:center;
+  font-size:12px;color:var(--muted);padding:6px 4px 0;
+}
+.footer-left{display:flex;align-items:center;gap:8px}
+.share-mini{
+  display:inline-flex;align-items:center;gap:4px;
+  background:transparent;border:1px solid rgba(255,255,255,0.18);
+  color:rgba(255,255,255,0.7);padding:5px 10px;border-radius:999px;
+  font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
+  transition:all 0.2s;
+}
+.share-mini:active{background:rgba(255,255,255,0.15);color:#fff}
 .ch-btn{
   display:inline-flex;align-items:center;gap:6px;
-  background:rgba(255,255,255,0.2);border:1px solid rgba(255,255,255,0.3);
-  color:#fff;text-decoration:none;padding:8px 16px;border-radius:999px;
-  font-weight:700;font-size:12.5px;
+  background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.28);
+  color:#fff;text-decoration:none;padding:7px 14px;border-radius:999px;
+  font-weight:700;font-size:12px;
 }
-.ui-ico{width:15px;height:15px;flex-shrink:0}
+.ui-ico{width:14px;height:14px;flex-shrink:0}
 </style>
 </head>
 <body class="theme-clear-day">
@@ -500,76 +544,88 @@ body.theme-clear-day .sun-glow,body.theme-partly-day .sun-glow{opacity:1}
 <div class="app">
   <div class="city-bar" id="city-bar"></div>
 
-  <div class="hero">
-    <div class="city-title" id="city-name">شیراز</div>
-    <div class="date-sub" id="date-sub">در حال بارگذاری...</div>
-    <div class="hero-temp-wrap">
-      <div id="hero-icon-box"></div>
-      <div class="temp-main" id="temp-main">--°</div>
+  <div id="stage">
+    <div class="hero">
+      <div class="city-title" id="city-name">شیراز</div>
+      <div class="date-sub" id="date-sub">در حال بارگذاری...</div>
+      <div class="hero-temp-wrap">
+        <div id="hero-icon-box"></div>
+        <div class="temp-main" id="temp-main">--°</div>
+      </div>
+      <div class="cond-line" id="cond-line">در حال دریافت وضعیت</div>
+      <div class="minmax-line" id="minmax-line">بیشینه --° • کمینه --°</div>
     </div>
-    <div class="cond-line" id="cond-line">در حال دریافت وضعیت</div>
-    <div class="minmax-line" id="minmax-line">بیشینه --° • کمینه --°</div>
-  </div>
 
-  <div class="card weather-surface">
-    <div class="card-head">
-      <span class="head-title">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-        پیش‌بینی ساعتی
-      </span>
-      <span id="upd-time">به‌روزرسانی زنده</span>
+    <div class="card weather-surface">
+      <div class="card-head">
+        <span class="head-title">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          پیش‌بینی ساعتی
+        </span>
+        <div class="head-actions">
+          <span id="upd-time">به‌روزرسانی زنده</span>
+          <button class="refresh-btn" id="refresh-btn" title="به‌روزرسانی" aria-label="به‌روزرسانی">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="hourly-row" id="hourly-row"></div>
     </div>
-    <div class="hourly-row" id="hourly-row"></div>
-  </div>
 
-  <div class="card weather-surface">
-    <div class="card-head">
-      <span class="head-title">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-        پیش‌بینی روزهای آینده
-      </span>
-      <span>احتمال بارش</span>
+    <div class="card weather-surface">
+      <div class="card-head">
+        <span class="head-title">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          پیش‌بینی روزهای آینده
+        </span>
+        <span>احتمال بارش</span>
+      </div>
+      <div class="daily-list" id="daily-list"></div>
     </div>
-    <div class="daily-list" id="daily-list"></div>
-  </div>
 
-  <div class="metrics">
-    <div class="m-box weather-surface">
-      <div class="m-lbl">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
-        شاخص آلودگی (AQI)
+    <div class="metrics">
+      <div class="m-box weather-surface">
+        <div class="m-lbl">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+          شاخص آلودگی (AQI)
+        </div>
+        <div class="m-val" id="m-aqi">--</div>
+        <div class="m-sub" id="m-aqi-sub">در حال بررسی</div>
       </div>
-      <div class="m-val" id="m-aqi">--</div>
-      <div class="m-sub" id="m-aqi-sub">در حال بررسی</div>
-    </div>
-    <div class="m-box weather-surface">
-      <div class="m-lbl">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-        دمای حسی
+      <div class="m-box weather-surface">
+        <div class="m-lbl">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+          دمای حسی
+        </div>
+        <div class="m-val" id="m-feels">--°</div>
+        <div class="m-sub">حس واقعی دما</div>
       </div>
-      <div class="m-val" id="m-feels">--°</div>
-      <div class="m-sub">حس واقعی دما</div>
-    </div>
-    <div class="m-box weather-surface">
-      <div class="m-lbl">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
-        رطوبت هوا
+      <div class="m-box weather-surface">
+        <div class="m-lbl">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+          رطوبت هوا
+        </div>
+        <div class="m-val" id="m-hum">--٪</div>
+        <div class="m-sub">رطوبت نسبی</div>
       </div>
-      <div class="m-val" id="m-hum">--٪</div>
-      <div class="m-sub">رطوبت نسبی</div>
-    </div>
-    <div class="m-box weather-surface">
-      <div class="m-lbl">
-        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2"/></svg>
-        سرعت باد
+      <div class="m-box weather-surface">
+        <div class="m-lbl">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2"/></svg>
+          سرعت باد
+        </div>
+        <div class="m-val" id="m-wind">--</div>
+        <div class="m-sub">کیلومتر بر ساعت</div>
       </div>
-      <div class="m-val" id="m-wind">--</div>
-      <div class="m-sub">کیلومتر بر ساعت</div>
     </div>
   </div>
 
   <div class="footer-bar">
-    <span>@TatiliFars</span>
+    <div class="footer-left">
+      <button class="share-mini" id="share-btn" type="button">
+        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+        <span id="share-lbl">اشتراک</span>
+      </button>
+    </div>
     <a class="ch-btn" id="ch-link" href="https://t.me/TatiliFars" target="_blank">کانال تعطیلی فارس</a>
   </div>
 </div>
@@ -591,7 +647,9 @@ function initHostApp() {
 initHostApp();
 
 let appData = null;
-let selectedCityId = "shiraz";
+let selectedCityId = localStorage.getItem("tf_city") || "shiraz";
+let displayedTemp = null;
+let tempAnimId = null;
 
 function get3DWeatherSvg(type, cls) {
   const cl = '<path d="M18 39h27a10 10 0 0 0 1.3-19.9A14 14 0 0 0 19 16 11.5 11.5 0 0 0 18 39z" fill="url(#g-cl-l)"/>';
@@ -637,13 +695,39 @@ function aqiInfo(aqi) {
   return "🟣 بسیار ناسالم و خطرناک";
 }
 
-/* --- موتور انیمیشن فوق‌سبک با عمق باران و برخورد با لبه کارت‌ها --- */
+/* --- شمارنده نرم دما --- */
+function animateTemp(target) {
+  const el = document.getElementById("temp-main");
+  if (tempAnimId) cancelAnimationFrame(tempAnimId);
+  if (displayedTemp === null || displayedTemp === target) {
+    displayedTemp = target;
+    el.textContent = target + "°";
+    return;
+  }
+  const start = displayedTemp;
+  const startTime = performance.now();
+  const dur = 280;
+  function step(now) {
+    const p = Math.min(1, (now - startTime) / dur);
+    const ease = 1 - Math.pow(1 - p, 3);
+    const val = Math.round(start + (target - start) * ease);
+    el.textContent = val + "°";
+    if (p < 1) tempAnimId = requestAnimationFrame(step);
+    else displayedTemp = target;
+  }
+  tempAnimId = requestAnimationFrame(step);
+}
+
+/* --- موتور انیمیشن فوق‌سبک با تطبیق خودکار فریم‌ریت و توقف در پس‌زمینه --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d", { alpha: true });
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
 let particles = [], splashes = [], snowCaps = [], stars = [], flashAlpha = 0;
 let cardSurfaces = [];
 let lastTime = performance.now();
+let rafId = null;
+let slowFrames = 0;
+let qualityScale = 1;
 
 function updateCardSurfaces() {
   const els = document.querySelectorAll(".weather-surface");
@@ -671,7 +755,8 @@ function initParticles() {
   updateCardSurfaces();
 
   if (!currentIsDay && (currentScene === "clear" || currentScene === "partly")) {
-    for (let i = 0; i < 42; i++) {
+    const count = Math.round(38 * qualityScale);
+    for (let i = 0; i < count; i++) {
       stars.push({
         x: Math.random() * W, y: Math.random() * H * 0.6,
         r: Math.random() * 1.4 + 0.4, a: Math.random(),
@@ -680,26 +765,27 @@ function initParticles() {
     }
   }
   if (currentScene === "rain" || currentScene === "storm") {
-    const drops = currentScene === "storm" ? 72 : 52;
+    const drops = Math.round((currentScene === "storm" ? 68 : 48) * qualityScale);
     for (let i = 0; i < drops; i++) {
       const near = Math.random() < 0.45;
       particles.push({
         x: Math.random() * W,
         y: Math.random() * H,
         len: near ? 18 + Math.random() * 12 : 10 + Math.random() * 8,
-        vy: near ? 740 + Math.random() * 220 : 500 + Math.random() * 160,
-        vx: near ? -95 : -65,
+        vy: near ? 720 + Math.random() * 200 : 490 + Math.random() * 150,
+        vx: near ? -90 : -60,
         near,
         cd: 0,
       });
     }
   } else if (currentScene === "snow") {
-    for (let i = 0; i < 50; i++) {
+    const flakes = Math.round(46 * qualityScale);
+    for (let i = 0; i < flakes; i++) {
       particles.push({
         x: Math.random() * W,
         y: Math.random() * H,
-        r: 1.6 + Math.random() * 2.4,
-        vy: 48 + Math.random() * 48,
+        r: 1.6 + Math.random() * 2.3,
+        vy: 48 + Math.random() * 45,
         drift: Math.random() * Math.PI * 2,
       });
     }
@@ -713,12 +799,34 @@ function setScene(scene, isDay) {
   if (scene === "clear") document.body.classList.add(isDay ? "theme-clear-day" : "theme-clear-night");
   else if (scene === "partly") document.body.classList.add(isDay ? "theme-partly-day" : "theme-partly-night");
   else document.body.classList.add("theme-" + scene);
-  if (changed) initParticles();
+
+  if (changed) {
+    // محو نرم ذرات قبلی و نمایش نرم ذرات جدید
+    canvas.style.opacity = "0";
+    setTimeout(() => {
+      initParticles();
+      canvas.style.opacity = "1";
+    }, 180);
+  }
 }
 
 function animateSky(now) {
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  const rawDt = (now - lastTime) / 1000;
   lastTime = now;
+
+  // تطبیق خودکار فریم‌ریت برای گوشی‌های ضعیف‌تر
+  if (rawDt > 0.036 && qualityScale > 0.55) {
+    slowFrames++;
+    if (slowFrames > 25) {
+      qualityScale = 0.55;
+      slowFrames = 0;
+      if (particles.length > 24) particles.length = Math.ceil(particles.length * 0.55);
+    }
+  } else {
+    slowFrames = Math.max(0, slowFrames - 1);
+  }
+
+  const dt = Math.min(rawDt, 0.05);
   ctx.clearRect(0, 0, W, H);
 
   if (stars.length) {
@@ -735,8 +843,8 @@ function animateSky(now) {
     ctx.lineCap = "round";
     for (let layer = 0; layer < 2; layer++) {
       const isNear = layer === 1;
-      ctx.strokeStyle = isNear ? "rgba(220,242,255,0.58)" : "rgba(200,228,255,0.28)";
-      ctx.lineWidth = isNear ? 1.5 : 1;
+      ctx.strokeStyle = isNear ? "rgba(220,242,255,0.56)" : "rgba(200,228,255,0.26)";
+      ctx.lineWidth = isNear ? 1.45 : 1;
       ctx.beginPath();
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
@@ -747,14 +855,14 @@ function animateSky(now) {
         if (p.cd > 0) p.cd -= dt;
 
         let hit = false;
-        if (isNear && p.cd <= 0 && Math.random() < 0.6) {
+        if (isNear && p.cd <= 0 && Math.random() < 0.55) {
           for (let j = 0; j < cardSurfaces.length; j++) {
             const s = cardSurfaces[j];
             if (p.x >= s.left && p.x <= s.right && prevY <= s.top && p.y >= s.top) {
               hit = true;
-              if (splashes.length < 36) {
-                splashes.push({ x: p.x, y: s.top, vx: -30, vy: -52, life: 0.24 });
-                splashes.push({ x: p.x, y: s.top, vx: 28, vy: -46, life: 0.24 });
+              if (splashes.length < 30) {
+                splashes.push({ x: p.x, y: s.top, vx: -28, vy: -50, life: 0.22 });
+                splashes.push({ x: p.x, y: s.top, vx: 26, vy: -44, life: 0.22 });
               }
               break;
             }
@@ -775,7 +883,7 @@ function animateSky(now) {
     }
 
     if (splashes.length) {
-      ctx.fillStyle = "rgba(230,248,255,0.78)";
+      ctx.fillStyle = "rgba(230,248,255,0.75)";
       for (let i = splashes.length - 1; i >= 0; i--) {
         const sp = splashes[i];
         sp.x += sp.vx * dt;
@@ -783,12 +891,12 @@ function animateSky(now) {
         sp.vy += 260 * dt;
         sp.life -= dt;
         if (sp.life <= 0) splashes.splice(i, 1);
-        else { ctx.beginPath(); ctx.arc(sp.x, sp.y, 1.25, 0, Math.PI * 2); ctx.fill(); }
+        else { ctx.beginPath(); ctx.arc(sp.x, sp.y, 1.2, 0, Math.PI * 2); ctx.fill(); }
       }
     }
 
     if (currentScene === "storm") {
-      if (Math.random() < 0.4 * dt) flashAlpha = 0.45;
+      if (Math.random() < 0.38 * dt) flashAlpha = 0.42;
       if (flashAlpha > 0) {
         ctx.fillStyle = "rgba(235,245,255," + flashAlpha.toFixed(2) + ")";
         ctx.fillRect(0, 0, W, H);
@@ -811,7 +919,7 @@ function animateSky(now) {
         const s = cardSurfaces[j];
         if (p.x >= s.left && p.x <= s.right && prevY <= s.top && p.y >= s.top) {
           landed = true;
-          if (snowCaps.length < 90) snowCaps.push({ x: p.x, y: s.top, r: p.r * 1.1, life: 4 });
+          if (snowCaps.length < 75) snowCaps.push({ x: p.x, y: s.top, r: p.r * 1.1, life: 3.8 });
           break;
         }
       }
@@ -825,32 +933,41 @@ function animateSky(now) {
       sc.life -= dt;
       if (sc.life <= 0) snowCaps.splice(i, 1);
       else {
-        ctx.fillStyle = "rgba(255,255,255," + Math.min(0.82, sc.life * 0.35).toFixed(2) + ")";
+        ctx.fillStyle = "rgba(255,255,255," + Math.min(0.8, sc.life * 0.35).toFixed(2) + ")";
         ctx.beginPath(); ctx.ellipse(sc.x, sc.y, sc.r * 1.4, sc.r * 0.7, 0, 0, Math.PI * 2); ctx.fill();
       }
     }
   }
 
-  requestAnimationFrame(animateSky);
+  rafId = requestAnimationFrame(animateSky);
 }
-requestAnimationFrame(animateSky);
 
-function renderCity(cityId) {
-  selectedCityId = cityId;
-  if (!appData) return;
-  const c = appData.cities.find((x) => x.id === cityId) || appData.cities[0];
+function startLoop() {
+  if (!rafId) {
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(animateSky);
+  }
+}
+function stopLoop() {
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopLoop();
+  else startLoop();
+});
+startLoop();
 
-  document.querySelectorAll(".city-chip").forEach((el) => {
-    el.classList.toggle("active", el.dataset.id === c.id);
-  });
-
+function applyCityDom(c) {
   const info = decodeWeather(c.code, c.day, c.aqi);
   setScene(info.scene, c.day);
 
   document.getElementById("city-name").textContent = c.name;
   document.getElementById("date-sub").textContent = appData.dateFa;
   document.getElementById("hero-icon-box").innerHTML = get3DWeatherSvg(info.iconType, "hero-svg");
-  document.getElementById("temp-main").textContent = c.temp + "°";
+  animateTemp(c.temp);
   document.getElementById("cond-line").textContent = info.label;
   document.getElementById("minmax-line").textContent = "بیشینه " + c.max + "° • کمینه " + c.min + "°";
 
@@ -878,10 +995,54 @@ function renderCity(cityId) {
       '<div class="d-temps"><span style="opacity:0.75">' + d.min + '°</span><div class="bar-wrap"><div class="bar-fill"></div></div><span>' + d.max + '°</span></div></div>';
   }).join("");
 
-  setTimeout(updateCardSurfaces, 80);
+  setTimeout(updateCardSurfaces, 90);
 }
 
-async function loadAllData() {
+function renderCity(cityId, animateSwitch = false) {
+  selectedCityId = cityId;
+  try { localStorage.setItem("tf_city", cityId); } catch {}
+  if (!appData) return;
+  const c = appData.cities.find((x) => x.id === cityId) || appData.cities[0];
+
+  document.querySelectorAll(".city-chip").forEach((el) => {
+    el.classList.toggle("active", el.dataset.id === c.id);
+  });
+
+  if (!animateSwitch) {
+    applyCityDom(c);
+    return;
+  }
+
+  const stage = document.getElementById("stage");
+  stage.classList.add("slide-out");
+  setTimeout(() => {
+    applyCityDom(c);
+    stage.classList.remove("slide-out");
+    stage.classList.add("slide-in");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => stage.classList.remove("slide-in"));
+    });
+  }, 150);
+}
+
+function buildCityBar() {
+  const bar = document.getElementById("city-bar");
+  bar.innerHTML = "";
+  appData.cities.forEach((c) => {
+    const btn = document.createElement("button");
+    btn.className = "city-chip";
+    btn.dataset.id = c.id;
+    btn.textContent = c.name;
+    btn.onclick = () => {
+      if (selectedCityId !== c.id) renderCity(c.id, true);
+    };
+    bar.appendChild(btn);
+  });
+}
+
+async function loadAllData(manual = false) {
+  const refBtn = document.getElementById("refresh-btn");
+  if (manual && refBtn) refBtn.classList.add("spinning");
   try {
     const res = await fetch("/api/data", {
       headers: {
@@ -891,27 +1052,48 @@ async function loadAllData() {
     });
     if (!res.ok) throw new Error("err");
     appData = await res.json();
-
-    const bar = document.getElementById("city-bar");
-    bar.innerHTML = "";
-    appData.cities.forEach((c) => {
-      const btn = document.createElement("button");
-      btn.className = "city-chip";
-      btn.dataset.id = c.id;
-      btn.textContent = c.name;
-      btn.onclick = () => renderCity(c.id);
-      bar.appendChild(btn);
-    });
-
+    try { localStorage.setItem("tf_cache", JSON.stringify(appData)); } catch {}
+    buildCityBar();
     document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
-    renderCity(selectedCityId);
+    renderCity(selectedCityId, false);
   } catch {
-    document.getElementById("cond-line").textContent = "⚠️ خطا در اتصال";
+    if (!appData) document.getElementById("cond-line").textContent = "⚠️ خطا در اتصال";
+  } finally {
+    if (refBtn) setTimeout(() => refBtn.classList.remove("spinning"), 400);
   }
 }
 
-loadAllData();
-setInterval(loadAllData, 5 * 60 * 1000);
+document.getElementById("refresh-btn").addEventListener("click", () => loadAllData(true));
+
+document.getElementById("share-btn").addEventListener("click", async () => {
+  if (!appData) return;
+  const c = appData.cities.find((x) => x.id === selectedCityId) || appData.cities[0];
+  const info = decodeWeather(c.code, c.day, c.aqi);
+  const text = "🌤 هوای الان " + c.name + ": " + c.temp + "° (" + info.label + ")\\nبیشینه " + c.max + "° • کمینه " + c.min + "° • شاخص هوا: " + c.aqi + "\\n\\n🤖 @TatiliFarsAppBot | 📢 @TatiliFars";
+  const lbl = document.getElementById("share-lbl");
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; } catch {}
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    lbl.textContent = "کپی شد ✓";
+    setTimeout(() => (lbl.textContent = "اشتراک"), 1800);
+  } catch {}
+});
+
+// باز شدن فوری با کش گوشی قبل از دریافت آپدیت جدید
+try {
+  const cached = JSON.parse(localStorage.getItem("tf_cache") || "null");
+  if (cached && Array.isArray(cached.cities)) {
+    appData = cached;
+    buildCityBar();
+    document.getElementById("upd-time").textContent = "ساعت " + appData.updatedAt;
+    renderCity(selectedCityId, false);
+  }
+} catch {}
+
+loadAllData(false);
+setInterval(() => { if (!document.hidden) loadAllData(false); }, 5 * 60 * 1000);
 </script>
 </body>
 </html>`;
