@@ -148,7 +148,7 @@ async function fetchLiveMetarMap() {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL,OISR&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/4.2" },
+        headers: { "User-Agent": "TatiliFarsWeather/4.3" },
         signal: AbortSignal.timeout(2000),
       }
     );
@@ -359,7 +359,7 @@ function renderMiniAppHtml(pageToken, initialData, isBaleClient) {
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
 <meta name="theme-color" id="meta-theme" content="#1150ab"/>
-<title>هواشناسی فارس</title>
+<title>هواشناسی زنده فارس</title>
 ${sdkScript}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
@@ -466,8 +466,43 @@ body.mode-light .cmp-col{background:rgba(15,23,42,0.04)}
 .sun-strip{display:flex;justify-content:space-around;align-items:center;padding:10px 14px;border-radius:18px;background:var(--card-bg);border:1px solid var(--card-border);font-size:12.5px;font-weight:700}
 .sun-lbl{font-size:11.5px;color:var(--muted);font-weight:600}
 .footer-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 2px 0}
+.footer-btns{display:flex;align-items:center;gap:6px}
+.mini-btn{
+  display:inline-flex;align-items:center;gap:5px;
+  background:transparent;border:1px solid var(--card-border);
+  color:var(--muted);padding:5px 10px;border-radius:999px;
+  font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
+}
+.safe-dot{
+  width:6px;height:6px;border-radius:50%;background:#10b981;
+  box-shadow:0 0 6px #10b981;display:inline-block;
+}
 .ch-btn{display:inline-flex;align-items:center;background:var(--chip-bg);border:1px solid var(--card-border);color:var(--text);text-decoration:none;padding:6px 13px;border-radius:999px;font-weight:700;font-size:11.5px}
-.copyright{text-align:center;font-size:10.5px;color:var(--muted);opacity:0.8;padding-top:4px}
+.copyright{text-align:center;font-size:10.5px;color:var(--muted);opacity:0.8;padding-top:4px;line-height:1.6}
+
+.modal-bg{
+  position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.65);
+  display:none;align-items:center;justify-content:center;padding:16px;
+}
+.modal-bg.open{display:flex}
+.modal-box{
+  width:100%;max-width:410px;background:#0f172a;color:#f8fafc;
+  border:1px solid rgba(255,255,255,0.16);border-radius:22px;padding:18px;
+  box-shadow:0 20px 45px rgba(0,0,0,0.45);
+}
+body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,0.12)}
+.modal-title{font-size:14.5px;font-weight:800;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.shield-badge{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:28px;height:28px;border-radius:50%;
+  background:rgba(16,185,129,0.16);color:#10b981;font-size:14px;
+}
+.modal-intro{font-size:12px;line-height:1.7;opacity:0.86;margin-bottom:10px}
+.modal-list{list-style:none;display:flex;flex-direction:column;gap:7px;font-size:12px;line-height:1.72;opacity:0.94}
+.modal-close{
+  margin-top:14px;width:100%;padding:9px;border-radius:12px;border:none;
+  background:#2563eb;color:#fff;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;
+}
 </style>
 </head>
 <body class="theme-clear-day">
@@ -541,14 +576,62 @@ body.mode-light .cmp-col{background:rgba(15,23,42,0.04)}
   </div>
 
   <div class="footer-bar">
-    <span style="font-size:11px;color:var(--muted)">© Parsa Juju</span>
+    <div class="footer-btns">
+      <button class="mini-btn" id="privacy-btn" type="button"><span class="safe-dot"></span> حریم خصوصی</button>
+    </div>
     <a class="ch-btn" id="ch-link" href="https://t.me/TatiliFars" target="_blank">کانال تعطیلی فارس</a>
+  </div>
+
+  <div class="copyright">
+    © All rights reserved by <b>Parsa Juju</b>
+  </div>
+</div>
+
+<!-- بیانیه رسمی حریم خصوصی و امنیت کاربران -->
+<div class="modal-bg" id="privacy-modal">
+  <div class="modal-box">
+    <div class="modal-title"><span class="shield-badge">🔒</span> بیانیه حریم خصوصی و امنیت کاربران</div>
+    <div class="modal-intro">حفظ حریم خصوصی و امنیت داده‌های شما اولویت اصلی ماست. فعالیت این سامانه بر پایه اصول شفافیت و حداقل دسترسی طراحی شده است:</div>
+    <ul class="modal-list">
+      <li>• <b>عدم دسترسی به سخت‌افزار:</b> هیچ دسترسی به دوربین، میکروفون، مخاطبین، پیام‌ها، گالری یا موقعیت مکانی دقیق (GPS) شما نداریم و هیچ صدا یا تصویری ضبط نمی‌شود.</li>
+      <li>• <b>عدم جمع‌آوری و فروش داده:</b> هیچ اطلاعات هویتی، شماره تلفن یا تاریخچه فعالیت شما در سرور ذخیره یا به شخص ثالث منتقل نمی‌شود.</li>
+      <li>• <b>ذخیره‌سازی محلی:</b> تنها شهر انتخابی و تم نمایش (شب/روز) برای راحتی شما روی حافظه خود گوشی نگهداری می‌شود.</li>
+      <li>• <b>ارتباط رمزنگاری‌شده:</b> تمامی ارتباطات از طریق پروتکل امن HTTPS و بدون کوکی یا ردیاب تبلیغاتی انجام می‌گیرد.</li>
+    </ul>
+    <button class="modal-close" id="privacy-close" type="button">متوجه شدم و ادامه</button>
   </div>
 </div>
 
 <script>
 const PAGE_TOKEN = ${JSON.stringify(pageToken)};
 const INITIAL_DATA = ${JSON.stringify(initialData || null)};
+
+const HEADER_COLORS = {
+  "theme-clear-day": "#1150ab",
+  "theme-clear-night": "#050a18",
+  "theme-partly-day": "#225899",
+  "theme-partly-night": "#0a1224",
+  "theme-cloudy": "#314054",
+  "theme-rain": "#121e2b",
+  "theme-storm": "#0b0f17",
+  "theme-snow": "#334d68",
+  "theme-fog": "#434d57",
+  "theme-dust": "#5e472d",
+  "mode-dark": "#05070a",
+  "mode-light": "#f1f5f9",
+};
+
+function syncTopColor(themeCls) {
+  const color = displayMode === "dark" ? HEADER_COLORS["mode-dark"]
+    : displayMode === "light" ? HEADER_COLORS["mode-light"]
+    : (HEADER_COLORS[themeCls] || "#1150ab");
+  const meta = document.getElementById("meta-theme");
+  if (meta) meta.setAttribute("content", color);
+  try {
+    if (window.Telegram?.WebApp?.setHeaderColor) window.Telegram.WebApp.setHeaderColor(color);
+    if (window.Telegram?.WebApp?.setBackgroundColor) window.Telegram.WebApp.setBackgroundColor(color);
+  } catch {}
+}
 
 function initHostApp() {
   if (window.Telegram?.WebApp) { window.Telegram.WebApp.ready(); window.Telegram.WebApp.expand(); }
@@ -572,6 +655,7 @@ function applyDisplayMode() {
   if (displayMode === "dark") { document.body.classList.add("mode-dark"); btn.textContent = "🌙"; }
   else if (displayMode === "light") { document.body.classList.add("mode-light"); btn.textContent = "☀️"; }
   else { btn.textContent = "🌤"; }
+  syncTopColor(lastThemeCls);
 }
 applyDisplayMode();
 
@@ -669,6 +753,7 @@ function renderCity(cityId) {
     : info.scene === "partly" ? (c.day ? "theme-partly-day" : "theme-partly-night")
     : "theme-" + info.scene;
   document.body.className = lastThemeCls + (displayMode === "dark" ? " mode-dark" : displayMode === "light" ? " mode-light" : "");
+  syncTopColor(lastThemeCls);
 
   document.getElementById("city-name").textContent = c.name;
   document.getElementById("date-sub").textContent = appData.dateFa;
@@ -734,6 +819,21 @@ document.getElementById("quick-report-btn").addEventListener("click", async () =
   } catch {}
 });
 
+const pModal = document.getElementById("privacy-modal");
+function closePrivacy() {
+  pModal.classList.remove("open");
+  try { localStorage.setItem("tf_privacy_v2", "1"); } catch {}
+}
+document.getElementById("privacy-btn").addEventListener("click", () => pModal.classList.add("open"));
+document.getElementById("privacy-close").addEventListener("click", closePrivacy);
+pModal.addEventListener("click", (e) => { if (e.target === pModal) closePrivacy(); });
+
+try {
+  if (!localStorage.getItem("tf_privacy_v2")) {
+    setTimeout(() => pModal.classList.add("open"), 400);
+  }
+} catch {}
+
 if (appData && Array.isArray(appData.cities)) {
   try { localStorage.setItem("tf_cache", JSON.stringify(appData)); } catch {}
   buildCityBar();
@@ -767,12 +867,19 @@ async function handleBotUpdate(env, update, appUrl) {
   if (text.startsWith("/start") || text === "/app" || text === "/hava") {
     await tg(cfg.BOT_TOKEN, "sendMessage", {
       chat_id: msg.chat.id,
-      text: "🌤 <b>هواشناسی شهرهای فارس</b>\nبرای دیدن دمای شهرها روی دکمه زیر بزنید.",
+      text:
+        "🌤 <b>هواشناسی زنده شهرهای فارس</b>\n\n" +
+        "برای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی، مقایسه شهرها و شاخص آلودگی هوا، روی دکمه زیر بزنید.\n\n" +
+        "🔒 <b>بیانیه حریم خصوصی و امنیت شما:</b>\n" +
+        "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
+        "• هیچ صدا، تصویر یا اطلاعات هویتی از شما ضبط و ذخیره نمی‌شود.\n" +
+        "• ارتباطات کاملاً رمزنگاری‌شده (HTTPS) و بدون ردیاب است.\n\n" +
+        "© All rights reserved by <b>Parsa Juju</b>",
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
-          [{ text: "🌤 باز کردن هواشناسی", web_app: { url: appUrl } }],
-          [{ text: "📢 کانال تعطیلی فارس", url: "https://t.me/TatiliFars" }],
+          [{ text: "🌤 باز کردن اپلیکیشن هواشناسی", web_app: { url: appUrl } }],
+          [{ text: "📢 عضویت در کانال تعطیلی فارس", url: "https://t.me/TatiliFars" }],
         ],
       },
     });
@@ -792,11 +899,18 @@ async function handleBaleUpdate(env, update, appUrl) {
   if (text.startsWith("/start") || text === "/app" || text === "/hava") {
     await baleApi(cfg.BALE_TOKEN, "sendMessage", {
       chat_id: msg.chat.id,
-      text: "🌤 هواشناسی شهرهای فارس\nبرای دیدن دمای شهرها روی دکمه زیر بزنید.",
+      text:
+        "🌤 هواشناسی زنده شهرهای فارس\n\n" +
+        "برای مشاهده دمای لحظه‌ای، پیش‌بینی ساعتی، مقایسه شهرها و شاخص آلودگی هوا، روی دکمه زیر بزنید.\n\n" +
+        "🔒 بیانیه حریم خصوصی و امنیت شما:\n" +
+        "• هیچ دسترسی به دوربین، میکروفون، مخاطبین یا موقعیت مکانی (GPS) شما نداریم.\n" +
+        "• هیچ صدا، تصویر یا اطلاعات هویتی از شما ضبط و ذخیره نمی‌شود.\n" +
+        "• ارتباطات کاملاً رمزنگاری‌شده (HTTPS) و بدون ردیاب است.\n\n" +
+        "© All rights reserved by Parsa Juju",
       reply_markup: {
         inline_keyboard: [
-          [{ text: "🌤 باز کردن هواشناسی", web_app: { url: appUrl } }],
-          [{ text: "📢 کانال تعطیلی فارس", url: "https://ble.ir/TatiliFars" }],
+          [{ text: "🌤 باز کردن اپلیکیشن هواشناسی", web_app: { url: appUrl } }],
+          [{ text: "📢 عضویت در کانال تعطیلی فارس", url: "https://ble.ir/TatiliFars" }],
         ],
       },
     });
