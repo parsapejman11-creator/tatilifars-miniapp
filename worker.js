@@ -76,17 +76,9 @@ async function verifyTelegramInitData(initData, botToken) {
   }
 }
 
+/* محدودیت درخواست صرفاً در حافظه رم (بدون مصرف سهمیه روزانه KV) */
 async function checkRateLimit(env, key, maxPerMin = 45) {
   const now = Date.now();
-  if (env.BOT_KV) {
-    try {
-      const k = `rl:${key}`;
-      const count = Number((await env.BOT_KV.get(k)) || "0") + 1;
-      if (count > maxPerMin) return false;
-      await env.BOT_KV.put(k, String(count), { expirationTtl: 60 });
-      return true;
-    } catch {}
-  }
   const rec = memRateMap.get(key) || { count: 0, ts: now };
   if (now - rec.ts > 60000) {
     rec.count = 1;
@@ -149,14 +141,13 @@ async function baleApi(token, method, body) {
   }
 }
 
-/* منبع ۱: رصد زنده فرودگاه‌های استان فارس (METAR) */
 async function fetchLiveMetarMap() {
   const map = {};
   try {
     const res = await fetch(
       "https://aviationweather.gov/api/data/metar?ids=OISS,OISF,OISJ,OISA,OISD,OISL,OISR&format=json",
       {
-        headers: { "User-Agent": "TatiliFarsWeather/4.0" },
+        headers: { "User-Agent": "TatiliFarsWeather/4.1" },
         signal: AbortSignal.timeout(2000),
       }
     );
@@ -183,7 +174,6 @@ async function fetchLiveMetarMap() {
   return map;
 }
 
-/* منبع ۲ و ۳: Open-Meteo (ECMWF/GFS) + Air Quality با کش ۵ دقیقه‌ای */
 async function getWeatherAndAqiPayload(env, { forceRefresh = false } = {}) {
   let staleCache = null;
   if (env.BOT_KV) {
@@ -456,7 +446,6 @@ body.mode-light #sky-canvas{opacity:0.42}
 .ico-btn.active{background:var(--chip-active-bg);color:var(--chip-active-text);border-color:transparent}
 .ico-btn.rot{transform:rotate(180deg) scale(0.92)}
 
-/* کارت مقایسه دو شهر کنار هم */
 .cmp-card{display:none;flex-direction:column;gap:10px}
 .cmp-card.open{display:flex;animation:popFade 0.18s ease}
 .cmp-select{
@@ -671,7 +660,6 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
     <button class="ico-btn" id="mode-btn" type="button" title="تغییر حالت شب و روز" aria-label="تغییر حالت نمایش">🌤</button>
   </div>
 
-  <!-- بخش مقایسه دو شهر کنار هم -->
   <div class="card cmp-card" id="cmp-card">
     <div class="card-head" style="margin-bottom:0;padding-bottom:6px">
       <span class="head-title">⚖️ مقایسه دو شهر فارس</span>
@@ -758,7 +746,6 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
       </div>
     </div>
 
-    <!-- نوار طلوع و غروب خورشید -->
     <div class="sun-strip weather-surface">
       <div class="sun-item">🌅 <span class="sun-lbl">طلوع:</span> <span id="m-sr">--:--</span></div>
       <div class="sun-item">🌇 <span class="sun-lbl">غروب:</span> <span id="m-ss">--:--</span></div>
@@ -777,7 +764,6 @@ body.mode-light .modal-box{background:#ffffff;color:#0f172a;border-color:rgba(15
   </div>
 </div>
 
-<!-- بیانیه رسمی حریم خصوصی و امنیت کاربران -->
 <div class="modal-bg" id="privacy-modal">
   <div class="modal-box">
     <div class="modal-title"><span class="shield-badge">🔒</span> بیانیه حریم خصوصی و امنیت کاربران</div>
@@ -951,7 +937,6 @@ function animateTemp(target) {
   tempAnimId = requestAnimationFrame(step);
 }
 
-/* --- موتور انیمیشن ۳۰ فریم با همگام‌سازی لحظه‌ای اسکرول --- */
 const canvas = document.getElementById("sky-canvas");
 const ctx = canvas.getContext("2d", { alpha: true });
 let W = 0, H = 0, currentScene = "clear", currentIsDay = 1;
